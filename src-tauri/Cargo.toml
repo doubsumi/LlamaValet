@@ -1,0 +1,59 @@
+[package]
+name = "llamaherd"
+version = "0.1.0"
+edition = "2021"
+description = "LlamaHerd - local GGUF model manager with an OpenAI-compatible routing proxy"
+authors = ["LlamaHerd"]
+license = "MIT"
+publish = false
+default-run = "llamaherd"
+
+[lib]
+name = "llamaherd_lib"
+
+[[bin]]
+name = "llamaherd"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# Used by `tauri build` to embed the frontend (dist/) instead of loading the dev server.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true
+
+[dependencies]
+axum = "0.8"
+dirs = "7.0.0"
+env_logger = "0.11.13"
+futures-util = "0.3"
+log = "0.4.35"
+rayon = "1.12.0"
+regex = "1.13.2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2.9.0"
+time = { version = "0.3.55", features = ["local-offset"] }
+tokio = { version = "1.54.2", features = ["full"] }
+uuid = { version = "1.29.3", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+] }

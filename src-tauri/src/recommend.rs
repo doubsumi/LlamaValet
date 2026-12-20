@@ -1,0 +1,1032 @@
+//! Model recommendation system (design: `docs/LlamaHerd模型推荐系统设计文档.md`).
+//!
+//! Pure decision module: hardware info in, one default model + at most one optional model out,
+//! plus a load-time validation / downgrade pass. It never probes hardware itself, downloads
+//! models or starts processes — onboarding feeds it the same `HardwareStats` sample that the
+//! Dashboard uses.
+//!
+//! The model catalog and the GPU/CPU tier tables live in `config/model-recommendation.json`
+//! (compiled in as the bundled default). A user-triggered update fetches the same JSON from
+//! GitHub / Gitee and caches it under `%APPDATA%/llama-hub/model-recommendation.json`; nothing
+//! touches the network unless the update command is explicitly invoked.
+
+use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
+use std::sync::OnceLock;
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use crate::hardware::HardwareStats;
+use crate::util::atomic_write;
+
+/// Bundled default mapping table (repo path `config/model-recommendation.json`).
+pub const BUNDLED_CONFIG_JSON: &str = include_str!("../../config/model-recommendation.json");
+
+/// Default raw GitHub source for the mapping table (override with
+/// `LLAMAHERD_RECOMMENDATION_GITHUB_URL`).
+const DEFAULT_GITHUB_URL: &str =
+    "https://raw.githubusercontent.com/doubsumi/LlamaHerd/main/config/model-recommendation.json";
+/// Default raw Gitee source for the mapping table (override with
+/// `LLAMAHERD_RECOMMENDATION_GITEE_URL`).
+const DEFAULT_GITEE_URL: &str =
+    "https://gitee.com/doubsumi/LlamaHerd/raw/main/config/model-recommendation.json";
+
+/// Decimal GB (1e9 bytes) — aligns marketing capacities (8/12/16/32GB) and model sizes.
+const GB_BYTES: f64 = 1_000_000_000.0;
+
+const NO_MODEL_USER_MESSAGE: &str =
+    "当前设备内存不足，暂无法在本地运行可用模型。感谢下载！建议升级到 8GB 以上内存，或使用云端版本。";
+
+// ---------------------------------------------------------------------------
+// Public data structures (stable JSON contract from the design doc)
+// ---------------------------------------------------------------------------
+
+/// Minimal hardware input fields required by the recommendation system.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HwInfo {
+    pub has_dedicated_gpu: bool,
+    pub vram_total_gb: f64,
+    pub vram_free_gb: f64,
+    pub ram_total_gb: f64,
+    pub ram_available_gb: f64,
+    #[serde(default = "default_cpu_tier")]
+    pub cpu_tier: String,
+}
+
+fn default_cpu_tier() -> String {
+    "normal".to_string()
+}
+
+/// Normalized model catalog entry. `download_url` / `file_name_hint` are UI conveniences
+/// (resource metadata); the recommendation logic itself only uses `key` and `approx_size_gb`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CatalogModel {
+    pub key: String,
+    pub display_name: String,
+    pub architecture: String,
+    pub total_params_b: f64,
+    pub active_params_b: f64,
+    pub quant: String,
+    pub approx_size_gb: f64,
+    pub default_context: u32,
+    /// Model repository page (fallback when a direct link is unavailable).
+    #[serde(default)]
+    pub download_page: String,
+    /// Direct download URL served from a domestic mirror (used when interface language is Chinese).
+    #[serde(default)]
+    pub download_url_zh: String,
+    /// Direct download URL served from an overseas source (used when interface language is English).
+    #[serde(default)]
+    pub download_url_en: String,
+    #[serde(default)]
+    pub file_name_hint: String,
+}
+
+/// One hardware tier row (GPU route keyed by VRAM total, CPU route by RAM total).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteTier {
+    /// Inclusive lower bound in GB.
+    pub min_gb: f64,
+    /// Exclusive upper bound in GB; `None` = unbounded.
+    #[serde(default)]
+    pub max_gb: Option<f64>,
+    pub default_model: String,
+    #[serde(default)]
+    pub optional_models: Vec<String>,
+    /// Optional models are only offered when total RAM >= this many GB.
+    #[serde(default)]
+    pub optional_requires_ram_gb: Option<f64>,
+    /// CPU route: when `cpu_tier == "low"`, use this default instead.
+    #[serde(default)]
+    pub low_cpu_default_model: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RouteTable {
+    /// Below this total capacity the route is unavailable (GPU -> CPU fallback, CPU -> no_model).
+    pub min_total_gb: f64,
+    /// Ascending, contiguous tiers.
+    pub tiers: Vec<RouteTier>,
+}
+
+/// One direct download entry (Chinese/English URLs bound to interface language).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LlamaDownload {
+    /// Direct URL used in the Chinese UI (domestic mirror).
+    pub download_url_zh: String,
+    /// Direct URL used in the English UI (overseas GitHub).
+    pub download_url_en: String,
+    pub file_name_hint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LlamaDownloads {
+    pub windows: LlamaDownload,
+    pub macos: LlamaDownload,
+    pub linux: LlamaDownload,
+}
+
+/// `llama-server` download configuration (maintained in the same remote mapping file).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LlamaReleases {
+    pub release: String,
+    pub releases_page: String,
+    pub downloads: LlamaDownloads,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RecommendationConfig {
+    pub schema_version: u32,
+    pub version: String,
+    pub updated_at: String,
+    /// Main downgrade chain, high -> low.
+    pub downgrade_chain: Vec<String>,
+    pub catalog: Vec<CatalogModel>,
+    pub gpu_route: RouteTable,
+    pub cpu_route: RouteTable,
+    /// llama.cpp release + per-OS/per-language direct download URLs.
+    pub llama_server: LlamaReleases,
+}
+
+/// Output of `recommend` / `resolve_loadable` (exact structure from design doc section 6).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Recommendation {
+    /// `ok` | `no_model`
+    pub status: String,
+    /// `gpu` | `cpu`
+    pub route: String,
+    pub default_model: Option<String>,
+    pub optional_models: Vec<String>,
+    pub downgrade_chain: Vec<String>,
+    pub warnings: Vec<String>,
+    pub reason: String,
+    pub user_message: String,
+}
+
+/// Public metadata about the loaded mapping table.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RecommendationConfigInfo {
+    pub version: String,
+    pub updated_at: String,
+    pub model_count: usize,
+    /// `bundled` | `local` | `github` | `gitee`
+    pub source: String,
+    pub github_url: String,
+    pub gitee_url: String,
+    /// llama.cpp download links from the same mapping table (per OS / language).
+    pub llama_downloads: LlamaReleases,
+}
+
+/// Loaded mapping table + where it came from.
+#[derive(Debug, Clone)]
+pub struct RecommendationLibrary {
+    pub config: RecommendationConfig,
+    pub source: String,
+}
+
+impl RecommendationLibrary {
+    pub fn info(&self) -> RecommendationConfigInfo {
+        RecommendationConfigInfo {
+            version: self.config.version.clone(),
+            updated_at: self.config.updated_at.clone(),
+            model_count: self.config.catalog.len(),
+            source: self.source.clone(),
+            github_url: github_source_url(),
+            gitee_url: gitee_source_url(),
+            llama_downloads: self.config.llama_server.clone(),
+        }
+    }
+}
+
+fn github_source_url() -> String {
+    std::env::var("LLAMAHERD_RECOMMENDATION_GITHUB_URL").unwrap_or_else(|_| DEFAULT_GITHUB_URL.to_string())
+}
+
+fn gitee_source_url() -> String {
+    std::env::var("LLAMAHERD_RECOMMENDATION_GITEE_URL").unwrap_or_else(|_| DEFAULT_GITEE_URL.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// Config load / validate / library
+// ---------------------------------------------------------------------------
+
+/// Parsed bundled default mapping table.
+pub fn bundled_config() -> &'static RecommendationConfig {
+    static BUNDLED: OnceLock<RecommendationConfig> = OnceLock::new();
+    BUNDLED.get_or_init(|| {
+        parse_and_validate(BUNDLED_CONFIG_JSON).expect("bundled model-recommendation.json is invalid")
+    })
+}
+
+fn parse_and_validate(text: &str) -> Result<RecommendationConfig, String> {
+    let config: RecommendationConfig =
+        serde_json::from_str(text).map_err(|err| format!("配置文件解析失败：{err}"))?;
+    validate_config(&config)?;
+    Ok(config)
+}
+
+fn approx_eq(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+fn validate_route(name: &str, table: &RouteTable, keys: &HashSet<&str>) -> Result<(), String> {
+    if !table.min_total_gb.is_finite() || table.min_total_gb <= 0.0 {
+        return Err(format!("{name} 路线 min_total_gb 必须为正数"));
+    }
+    if table.tiers.is_empty() {
+        return Err(format!("{name} 路线没有任何档位"));
+    }
+    if !approx_eq(table.tiers[0].min_gb, table.min_total_gb) {
+        return Err(format!("{name} 路线首个档位下界应等于 min_total_gb"));
+    }
+    for (i, tier) in table.tiers.iter().enumerate() {
+        if !tier.min_gb.is_finite() || tier.min_gb < 0.0 {
+            return Err(format!("{name} 路线第 {} 档 min_gb 非法", i + 1));
+        }
+        if let Some(max) = tier.max_gb {
+            if !max.is_finite() || max <= tier.min_gb {
+                return Err(format!("{name} 路线第 {} 档 max_gb 必须大于 min_gb", i + 1));
+            }
+        } else if i + 1 != table.tiers.len() {
+            return Err(format!("{name} 路线只有最后一个档位可以不设上界"));
+        }
+        if i > 0 {
+            let prev = &table.tiers[i - 1];
+            if tier.min_gb < prev.min_gb {
+                return Err(format!("{name} 路线档位必须按下界升序排列"));
+            }
+            match prev.max_gb {
+                Some(max) if approx_eq(max, tier.min_gb) => {}
+                _ => return Err(format!("{name} 路线第 {} 档与上一档必须首尾相接", i + 1)),
+            }
+        }
+        if !keys.contains(tier.default_model.as_str()) {
+            return Err(format!("{name} 路线第 {} 档默认模型未在目录中：{}", i + 1, tier.default_model));
+        }
+        for opt in &tier.optional_models {
+            if !keys.contains(opt.as_str()) {
+                return Err(format!("{name} 路线第 {} 档可选模型未在目录中：{opt}", i + 1));
+            }
+        }
+        if let Some(req) = tier.optional_requires_ram_gb {
+            if !req.is_finite() || req <= 0.0 {
+                return Err(format!("{name} 路线第 {} 档 optional_requires_ram_gb 非法", i + 1));
+            }
+        }
+        if let Some(low) = &tier.low_cpu_default_model {
+            if !keys.contains(low.as_str()) {
+                return Err(format!("{name} 路线第 {} 档 low_cpu_default_model 未在目录中：{low}", i + 1));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Validate a mapping table (both bundled and remotely fetched).
+pub fn validate_config(config: &RecommendationConfig) -> Result<(), String> {
+    if config.schema_version == 0 {
+        return Err("schema_version 必须 >= 1".to_string());
+    }
+    if config.version.trim().is_empty() {
+        return Err("version 不能为空".to_string());
+    }
+    if config.catalog.is_empty() {
+        return Err("model_catalog 不能为空".to_string());
+    }
+    let mut keys: HashSet<&str> = HashSet::new();
+    for model in &config.catalog {
+        if model.key.trim().is_empty() {
+            return Err("目录中存在空 key".to_string());
+        }
+        if !keys.insert(model.key.as_str()) {
+            return Err(format!("model_catalog 存在重复 key：{}", model.key));
+        }
+        if model.display_name.trim().is_empty() {
+            return Err(format!("模型 {} 缺少 display_name", model.key));
+        }
+        if !model.approx_size_gb.is_finite() || model.approx_size_gb <= 0.0 {
+            return Err(format!("模型 {} 的 approx_size_gb 非法", model.key));
+        }
+        if model.download_url_zh.trim().is_empty() || model.download_url_en.trim().is_empty() {
+            return Err(format!("模型 {} 缺少中/英文下载直链（download_url_zh / download_url_en）", model.key));
+        }
+    }
+    if config.downgrade_chain.is_empty() {
+        return Err("downgrade_chain 不能为空".to_string());
+    }
+    for key in &config.downgrade_chain {
+        if !keys.contains(key.as_str()) {
+            return Err(format!("downgrade_chain 引用了目录中不存在的模型：{key}"));
+        }
+    }
+    validate_route("gpu", &config.gpu_route, &keys)?;
+    validate_route("cpu", &config.cpu_route, &keys)?;
+    if config.llama_server.release.trim().is_empty() {
+        return Err("llama_server.release 不能为空".to_string());
+    }
+    if config.llama_server.releases_page.trim().is_empty() {
+        return Err("llama_server.releases_page 不能为空".to_string());
+    }
+    for (os_name, dl) in [
+        ("windows", &config.llama_server.downloads.windows),
+        ("macos", &config.llama_server.downloads.macos),
+        ("linux", &config.llama_server.downloads.linux),
+    ] {
+        if dl.download_url_zh.trim().is_empty() || dl.download_url_en.trim().is_empty() {
+            return Err(format!("llama_server {os_name} 缺少中/英文下载直链"));
+        }
+        if dl.file_name_hint.trim().is_empty() {
+            return Err(format!("llama_server {os_name} 缺少 file_name_hint"));
+        }
+    }
+    Ok(())
+}
+
+/// Load the local cached mapping table (falling back to the bundled default).
+pub fn load_library(cache_path: &Path) -> RecommendationLibrary {
+    if let Ok(text) = fs::read_to_string(cache_path) {
+        match parse_and_validate(&text) {
+            Ok(config) => return RecommendationLibrary { config, source: "local".to_string() },
+            Err(err) => log::warn!("本地推荐配置无效，改用内置默认配置：{err}"),
+        }
+    }
+    RecommendationLibrary { config: bundled_config().clone(), source: "bundled".to_string() }
+}
+
+// ---------------------------------------------------------------------------
+// Hardware -> HwInfo (reuses the Dashboard HardwareMonitor sample)
+// ---------------------------------------------------------------------------
+
+/// Logical core count -> conservative `cpu_tier` (`low` on <= 4 cores, else `normal`).
+pub fn cpu_tier_from_cores(logical_cores: usize) -> String {
+    if logical_cores > 0 && logical_cores <= 4 {
+        "low".to_string()
+    } else {
+        "normal".to_string()
+    }
+}
+
+fn current_cpu_tier() -> String {
+    let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(8);
+    cpu_tier_from_cores(cores)
+}
+
+/// Build `HwInfo` from the shared Dashboard `HardwareStats` sample (bytes -> decimal GB).
+/// Missing fields fall back conservatively: GPU memory total via `gpu.rs`,
+/// `vram_free = vram_total`, `ram_available = ram_total * 0.7`.
+pub fn hw_info_from_stats(stats: &HardwareStats) -> HwInfo {
+    let ram_total = if stats.memory_total_bytes > 0 {
+        stats.memory_total_bytes
+    } else {
+        crate::hardware::total_ram_bytes()
+    };
+    let ram_available = if stats.memory_total_bytes > 0 {
+        stats.memory_total_bytes.saturating_sub(stats.memory_used_bytes)
+    } else {
+        (ram_total as f64 * 0.7) as u64
+    };
+    let vram_total = stats
+        .gpu_memory_total_bytes
+        .or_else(crate::gpu::vram_total_bytes)
+        .unwrap_or(0);
+    let vram_used = stats.gpu_memory_used_bytes.unwrap_or(0).min(vram_total);
+    let vram_free = vram_total.saturating_sub(vram_used);
+    let has_dedicated_gpu = stats.gpu_available || vram_total > 0;
+    hw_info_from_bytes(
+        has_dedicated_gpu,
+        vram_total,
+        vram_free,
+        ram_total,
+        ram_available,
+        &current_cpu_tier(),
+    )
+}
+
+/// Byte-based constructor (unit-tested; separates conversion from live APIs).
+pub fn hw_info_from_bytes(
+    has_dedicated_gpu: bool,
+    vram_total_bytes: u64,
+    vram_free_bytes: u64,
+    ram_total_bytes: u64,
+    ram_available_bytes: u64,
+    cpu_tier: &str,
+) -> HwInfo {
+    HwInfo {
+        has_dedicated_gpu,
+        vram_total_gb: vram_total_bytes as f64 / GB_BYTES,
+        vram_free_gb: vram_free_bytes as f64 / GB_BYTES,
+        ram_total_gb: ram_total_bytes as f64 / GB_BYTES,
+        ram_available_gb: ram_available_bytes as f64 / GB_BYTES,
+        cpu_tier: if cpu_tier.eq_ignore_ascii_case("low") {
+            "low".to_string()
+        } else {
+            "normal".to_string()
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Pure decision functions
+// ---------------------------------------------------------------------------
+
+fn model<'a>(cfg: &'a RecommendationConfig, key: &str) -> Option<&'a CatalogModel> {
+    cfg.catalog.iter().find(|m| m.key == key)
+}
+
+fn model_size_gb(cfg: &RecommendationConfig, key: &str) -> Option<f64> {
+    model(cfg, key).map(|m| m.approx_size_gb)
+}
+
+fn display_name(cfg: &RecommendationConfig, key: &str) -> String {
+    model(cfg, key).map(|m| m.display_name.clone()).unwrap_or_else(|| key.to_string())
+}
+
+fn fmt_gb(v: f64) -> String {
+    let rounded = v.round();
+    if (v - rounded).abs() < 0.05 {
+        format!("{}", rounded as i64)
+    } else {
+        format!("{:.1}", v)
+    }
+}
+
+fn success_message(cfg: &RecommendationConfig, default_key: &str) -> String {
+    format!(
+        "已根据你的设备自动选择最稳妥的模型：{}。无需设置，点击开始即可。",
+        display_name(cfg, default_key)
+    )
+}
+
+fn no_model(route: &str, reason: &str) -> Recommendation {
+    Recommendation {
+        status: "no_model".to_string(),
+        route: route.to_string(),
+        default_model: None,
+        optional_models: Vec::new(),
+        downgrade_chain: Vec::new(),
+        warnings: Vec::new(),
+        reason: reason.to_string(),
+        user_message: NO_MODEL_USER_MESSAGE.to_string(),
+    }
+}
+
+fn find_tier<'a>(table: &'a RouteTable, total_gb: f64) -> Option<&'a RouteTier> {
+    table.tiers.iter().find(|tier| {
+        total_gb + 1e-9 >= tier.min_gb && tier.max_gb.map_or(true, |max| total_gb + 1e-9 < max)
+    })
+}
+
+fn tier_optional_models(tier: &RouteTier, hw: &HwInfo) -> Vec<String> {
+    if tier
+        .optional_requires_ram_gb
+        .map_or(false, |req| hw.ram_total_gb + 1e-9 < req)
+    {
+        return Vec::new();
+    }
+    tier.optional_models.clone()
+}
+
+fn downgrade_chain_from(config: &RecommendationConfig, default_key: &str) -> Vec<String> {
+    if let Some(pos) = config.downgrade_chain.iter().position(|k| k == default_key) {
+        config.downgrade_chain[pos..].to_vec()
+    } else {
+        vec![default_key.to_string()]
+    }
+}
+
+fn warnings_for(route: &str, optional: &[String]) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if !optional.is_empty() {
+        warnings.push("可选模型速度较慢，适合愿意等待。".to_string());
+    }
+    if route == "gpu" {
+        warnings.push("如显卡后端不可用，将自动使用 CPU 模式，仍可运行。".to_string());
+    }
+    warnings
+}
+
+fn ok_recommendation(
+    cfg: &RecommendationConfig,
+    route: &str,
+    default_key: &str,
+    optional_models: Vec<String>,
+    reason: String,
+    warnings: Vec<String>,
+) -> Recommendation {
+    Recommendation {
+        status: "ok".to_string(),
+        route: route.to_string(),
+        default_model: Some(default_key.to_string()),
+        optional_models,
+        downgrade_chain: downgrade_chain_from(cfg, default_key),
+        warnings,
+        reason,
+        user_message: success_message(cfg, default_key),
+    }
+}
+
+fn recommend_cpu(hw: &HwInfo, cfg: &RecommendationConfig) -> Recommendation {
+    if hw.ram_total_gb + 1e-9 < cfg.cpu_route.min_total_gb {
+        return no_model("cpu", "可用内存不足");
+    }
+    let Some(tier) = find_tier(&cfg.cpu_route, hw.ram_total_gb) else {
+        return no_model("cpu", "可用内存不足");
+    };
+    let default_key = if hw.cpu_tier.eq_ignore_ascii_case("low") {
+        tier.low_cpu_default_model.clone().unwrap_or_else(|| tier.default_model.clone())
+    } else {
+        tier.default_model.clone()
+    };
+    let optional = tier_optional_models(tier, hw);
+    let warnings = warnings_for("cpu", &optional);
+    let reason = format!(
+        "未检测到可用独显，内存 {}GB，默认 {}",
+        fmt_gb(hw.ram_total_gb),
+        display_name(cfg, &default_key)
+    );
+    ok_recommendation(cfg, "cpu", &default_key, optional, reason, warnings)
+}
+
+/// Initial recommendation: pick one default model (and at most one optional) from the
+/// hardware tier tables. Pure function — no side effects, no I/O.
+pub fn recommend(hw: &HwInfo, cfg: &RecommendationConfig) -> Recommendation {
+    let gpu_eligible = hw.has_dedicated_gpu && hw.vram_total_gb + 1e-9 >= cfg.gpu_route.min_total_gb;
+    if gpu_eligible {
+        if let Some(tier) = find_tier(&cfg.gpu_route, hw.vram_total_gb) {
+            let default_key = tier.default_model.clone();
+            let optional = tier_optional_models(tier, hw);
+            let warnings = warnings_for("gpu", &optional);
+            let reason = format!(
+                "显存 {}GB，默认 {}",
+                fmt_gb(hw.vram_total_gb),
+                display_name(cfg, &default_key)
+            );
+            return ok_recommendation(cfg, "gpu", &default_key, optional, reason, warnings);
+        }
+    }
+    recommend_cpu(hw, cfg)
+}
+
+fn gpu_loadable(hw: &HwInfo, size_gb: f64) -> bool {
+    hw.vram_free_gb + 1e-9 >= size_gb + 1.5
+}
+
+fn cpu_loadable(hw: &HwInfo, size_gb: f64) -> bool {
+    hw.ram_available_gb + 1e-9 >= size_gb + 2.0
+}
+
+fn downgraded_recommendation(
+    hw: &HwInfo,
+    cfg: &RecommendationConfig,
+    route: &str,
+    key: &str,
+    previous_optional: &[String],
+) -> Recommendation {
+    let optional: Vec<String> = previous_optional
+        .iter()
+        .filter(|m| m.as_str() != key)
+        .cloned()
+        .collect();
+    let mut warnings = warnings_for(route, &optional);
+    warnings.push("当前显存/内存偏紧，已自动切换到更小模型以保证可运行。".to_string());
+    let reason = if route == "gpu" {
+        format!("显存 {}GB，默认 {}", fmt_gb(hw.vram_total_gb), display_name(cfg, key))
+    } else {
+        format!(
+            "未检测到可用独显，内存 {}GB，默认 {}",
+            fmt_gb(hw.ram_total_gb),
+            display_name(cfg, key)
+        )
+    };
+    ok_recommendation(cfg, route, key, optional, reason, warnings)
+}
+
+fn resolve_cpu(hw: &HwInfo, rec: &Recommendation, cfg: &RecommendationConfig) -> Recommendation {
+    let Some(default_key) = rec.default_model.as_deref() else {
+        return rec.clone();
+    };
+    let chain = downgrade_chain_from(cfg, default_key);
+    for (i, key) in chain.iter().enumerate() {
+        let Some(size) = model_size_gb(cfg, key) else { continue };
+        if cpu_loadable(hw, size) {
+            if i == 0 {
+                return rec.clone();
+            }
+            return downgraded_recommendation(hw, cfg, "cpu", key, &rec.optional_models);
+        }
+    }
+    no_model("cpu", "可用内存不足")
+}
+
+fn resolve_gpu(hw: &HwInfo, rec: &Recommendation, cfg: &RecommendationConfig) -> Recommendation {
+    let Some(default_key) = rec.default_model.as_deref() else {
+        return rec.clone();
+    };
+    let chain = downgrade_chain_from(cfg, default_key);
+    // Main GPU chain stops at qwen3-4b; below that we fall back to the CPU route instead.
+    let gpu_chain: Vec<String> = match chain.iter().position(|k| k == "qwen3-4b") {
+        Some(pos) => chain[..=pos].to_vec(),
+        None => chain.clone(),
+    };
+    for (i, key) in gpu_chain.iter().enumerate() {
+        let Some(size) = model_size_gb(cfg, key) else { continue };
+        if gpu_loadable(hw, size) {
+            if i == 0 {
+                return rec.clone();
+            }
+            return downgraded_recommendation(hw, cfg, "gpu", key, &rec.optional_models);
+        }
+    }
+    // GPU route cannot fit even qwen3-4b -> re-recommend on the CPU route.
+    let cpu_rec = recommend_cpu(hw, cfg);
+    if cpu_rec.status == "no_model" {
+        return cpu_rec;
+    }
+    let mut resolved = resolve_cpu(hw, &cpu_rec, cfg);
+    if resolved.status == "ok" {
+        resolved
+            .warnings
+            .push("显存不足，已自动回退到 CPU 模式重新推荐。".to_string());
+    }
+    resolved
+}
+
+/// Pre-load validation: if the recommended default does not fit the *free* VRAM / available
+/// RAM, walk the main downgrade chain to the first loadable model; if the GPU route cannot
+/// even fit qwen3-4b, fall back to the CPU route. Optional/special models are validated
+/// separately by `optional_model_loadable`. Pure function.
+pub fn resolve_loadable(hw: &HwInfo, rec: &Recommendation, cfg: &RecommendationConfig) -> Recommendation {
+    if rec.status != "ok" || rec.default_model.is_none() {
+        return rec.clone();
+    }
+    if rec.route == "gpu" {
+        resolve_gpu(hw, rec, cfg)
+    } else {
+        resolve_cpu(hw, rec, cfg)
+    }
+}
+
+/// Whether an optional (or any) catalog model could load on the given route right now.
+pub fn optional_model_loadable(hw: &HwInfo, route: &str, key: &str, cfg: &RecommendationConfig) -> bool {
+    let Some(size) = model_size_gb(cfg, key) else {
+        return false;
+    };
+    if route == "gpu" {
+        gpu_loadable(hw, size)
+    } else {
+        cpu_loadable(hw, size)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// User-triggered remote update (GitHub / Gitee raw JSON via system curl.exe)
+// ---------------------------------------------------------------------------
+
+async fn fetch_text(url: &str) -> Result<String, String> {
+    let mut cmd = tokio::process::Command::new("curl.exe");
+    cmd.args(["-fsSL", "--ssl-no-revoke", "--max-time", "20", "--retry", "1", "-A", "LlamaHerd", "--", url]);
+    cmd.stdin(std::process::Stdio::null());
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    cmd.kill_on_drop(true);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(28), cmd.output())
+        .await
+        .map_err(|_| "请求超时".to_string())?
+        .map_err(|err| format!("无法执行 curl.exe：{err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let text = stderr.trim();
+        return Err(if text.is_empty() {
+            format!("下载失败（退出码 {}）", output.status.code().unwrap_or(-1))
+        } else {
+            text.chars().take(200).collect()
+        });
+    }
+    if output.stdout.len() > 1_048_576 {
+        return Err("配置文件过大（超过 1 MB）".to_string());
+    }
+    String::from_utf8(output.stdout).map_err(|_| "配置文件不是有效的 UTF-8 文本".to_string())
+}
+
+/// Fetch the latest mapping table from GitHub or Gitee (explicit user action only), validate
+/// it, persist it to `cache_path`, and return the new library. When `preferred` is
+/// `Some("github")` / `Some("gitee")`, that source is tried first, then the other one.
+pub async fn update_from_remote(
+    preferred: Option<&str>,
+    cache_path: &Path,
+) -> Result<RecommendationLibrary, String> {
+    let github = github_source_url();
+    let gitee = gitee_source_url();
+    let ordered: Vec<(&str, String)> = match preferred {
+        Some("gitee") => vec![("gitee", gitee), ("github", github)],
+        Some("github") => vec![("github", github), ("gitee", gitee)],
+        _ => vec![("github", github), ("gitee", gitee)],
+    };
+    let mut errors: Vec<String> = Vec::new();
+    for (name, url) in ordered {
+        match fetch_text(&url).await {
+            Ok(text) => match parse_and_validate(&text) {
+                Ok(config) => {
+                    let pretty = serde_json::to_string_pretty(&config)
+                        .map_err(|err| format!("序列化配置失败：{err}"))?;
+                    atomic_write(cache_path, pretty.as_bytes())
+                        .map_err(|err| format!("保存推荐配置失败：{err}"))?;
+                    return Ok(RecommendationLibrary { config, source: name.to_string() });
+                }
+                Err(err) => errors.push(format!("{name}: {err}")),
+            },
+            Err(err) => errors.push(format!("{name}: {err}")),
+        }
+    }
+    Err(format!("更新推荐配置失败（{}）", errors.join("；")))
+}
+
+// RwLock import is used by state.rs indirectly? Keep a helper-free module; remove unused import risk:
+// (no RwLock used here — state owns it.)  -- see below: unused import would warn, so we don't import it.
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hw(gpu: bool, vram_total: f64, vram_free: f64, ram_total: f64, ram_available: f64) -> HwInfo {
+        HwInfo {
+            has_dedicated_gpu: gpu,
+            vram_total_gb: vram_total,
+            vram_free_gb: vram_free,
+            ram_total_gb: ram_total,
+            ram_available_gb: ram_available,
+            cpu_tier: "normal".to_string(),
+        }
+    }
+
+    fn cfg() -> &'static RecommendationConfig {
+        bundled_config()
+    }
+
+    #[test]
+    fn bundled_catalog_is_fixed_seven_models() {
+        let c = cfg();
+        assert_eq!(c.catalog.len(), 7);
+        let keys: Vec<&str> = c.catalog.iter().map(|m| m.key.as_str()).collect();
+        for expected in [
+            "qwen3-1.7b",
+            "phi4-mini",
+            "qwen3-4b",
+            "qwen3-8b",
+            "qwen3-14b",
+            "qwen3-30b-a3b",
+            "qwen3-32b",
+        ] {
+            assert!(keys.contains(&expected), "missing {expected}");
+        }
+        for m in &c.catalog {
+            assert_eq!(m.quant, "Q4_K_M");
+            assert_eq!(m.default_context, 4096);
+            assert!(m.download_url_zh.starts_with("https://"));
+            assert!(m.download_url_en.starts_with("https://"));
+        }
+        assert!(c.llama_server.release.starts_with('b'));
+        assert!(c.llama_server.downloads.windows.download_url_zh.starts_with("https://gh-proxy.com/"));
+        assert!(c.llama_server.downloads.windows.download_url_en.starts_with("https://github.com/"));
+        assert!(validate_config(c).is_ok());
+    }
+
+    #[test]
+    fn validation_rejects_broken_references() {
+        let mut bad = cfg().clone();
+        bad.gpu_route.tiers[1].default_model = "missing-model".to_string();
+        assert!(validate_config(&bad).is_err());
+
+        let mut bad2 = cfg().clone();
+        bad2.downgrade_chain.push("ghost".to_string());
+        assert!(validate_config(&bad2).is_err());
+    }
+
+    #[test]
+    fn cpu_ram_4gb_returns_no_model_thanks_message() {
+        let r = recommend(&hw(false, 0.0, 0.0, 4.0, 2.8), cfg());
+        assert_eq!(r.status, "no_model");
+        assert_eq!(r.route, "cpu");
+        assert_eq!(r.default_model, None);
+        assert!(r.optional_models.is_empty());
+        assert!(r.downgrade_chain.is_empty());
+        assert!(r.user_message.contains("感谢下载"));
+    }
+
+    #[test]
+    fn cpu_tiers_match_design_doc_matrix() {
+        // 8GB -> 1.7B default, phi4-mini optional
+        let r8 = recommend(&hw(false, 0.0, 0.0, 8.0, 6.0), cfg());
+        assert_eq!(r8.status, "ok");
+        assert_eq!(r8.default_model.as_deref(), Some("qwen3-1.7b"));
+        assert_eq!(r8.optional_models, vec!["phi4-mini".to_string()]);
+
+        // 16GB -> 4B default, 8B optional
+        let r16 = recommend(&hw(false, 0.0, 0.0, 16.0, 12.0), cfg());
+        assert_eq!(r16.default_model.as_deref(), Some("qwen3-4b"));
+        assert_eq!(r16.optional_models, vec!["qwen3-8b".to_string()]);
+        assert!(r16.warnings.iter().any(|w| w.contains("可选模型")));
+
+        // 16GB with low cpu_tier -> default drops to 1.7B
+        let mut low = hw(false, 0.0, 0.0, 16.0, 12.0);
+        low.cpu_tier = "low".to_string();
+        assert_eq!(recommend(&low, cfg()).default_model.as_deref(), Some("qwen3-1.7b"));
+
+        // 32GB -> 8B default, 14B optional
+        let r32 = recommend(&hw(false, 0.0, 0.0, 32.0, 24.0), cfg());
+        assert_eq!(r32.default_model.as_deref(), Some("qwen3-8b"));
+        assert_eq!(r32.optional_models, vec!["qwen3-14b".to_string()]);
+
+        // 64GB -> 14B default, 30B-A3B optional
+        let r64 = recommend(&hw(false, 0.0, 0.0, 64.0, 48.0), cfg());
+        assert_eq!(r64.default_model.as_deref(), Some("qwen3-14b"));
+        assert_eq!(r64.optional_models, vec!["qwen3-30b-a3b".to_string()]);
+    }
+
+    #[test]
+    fn gpu_tiers_match_design_doc_matrix() {
+        // 2GB GPU -> falls back to CPU route
+        let r2 = recommend(&hw(true, 2.0, 2.0, 8.0, 6.0), cfg());
+        assert_eq!(r2.route, "cpu");
+        assert_eq!(r2.default_model.as_deref(), Some("qwen3-1.7b"));
+
+        // 4GB GPU, 16GB RAM -> Qwen3 4B
+        let r4 = recommend(&hw(true, 4.0, 4.0, 16.0, 12.0), cfg());
+        assert_eq!(r4.route, "gpu");
+        assert_eq!(r4.default_model.as_deref(), Some("qwen3-4b"));
+        assert!(r4.optional_models.is_empty());
+
+        // 8GB GPU, 16GB RAM -> 8B default
+        let r8 = recommend(&hw(true, 8.0, 8.0, 16.0, 12.0), cfg());
+        assert_eq!(r8.default_model.as_deref(), Some("qwen3-8b"));
+        assert_eq!(r8.optional_models, vec!["qwen3-4b".to_string()]);
+
+        // 12GB GPU, 32GB RAM -> 14B
+        let r12 = recommend(&hw(true, 12.0, 12.0, 32.0, 24.0), cfg());
+        assert_eq!(r12.default_model.as_deref(), Some("qwen3-14b"));
+        assert_eq!(r12.optional_models, vec!["qwen3-8b".to_string()]);
+
+        // 16GB GPU, 32GB RAM -> 14B default + 30B-A3B optional
+        let r16 = recommend(&hw(true, 16.0, 16.0, 32.0, 24.0), cfg());
+        assert_eq!(r16.default_model.as_deref(), Some("qwen3-14b"));
+        assert_eq!(r16.optional_models, vec!["qwen3-30b-a3b".to_string()]);
+
+        // 16GB GPU, 16GB RAM -> no 30B-A3B optional
+        let r16low = recommend(&hw(true, 16.0, 16.0, 16.0, 12.0), cfg());
+        assert_eq!(r16low.default_model.as_deref(), Some("qwen3-14b"));
+        assert!(r16low.optional_models.is_empty());
+
+        // 24GB GPU, 32GB RAM -> 32B
+        let r24 = recommend(&hw(true, 24.0, 24.0, 32.0, 24.0), cfg());
+        assert_eq!(r24.default_model.as_deref(), Some("qwen3-32b"));
+    }
+
+    #[test]
+    fn gpu_free_vram_downgrades_to_smaller_model() {
+        // 8GB GPU with only 6GB free: 8B needs 5.0 + 1.5 = 6.5 -> drop to 4B (needs 4.0).
+        let h = hw(true, 8.0, 6.0, 16.0, 12.0);
+        let r = recommend(&h, cfg());
+        let resolved = resolve_loadable(&h, &r, cfg());
+        assert_eq!(resolved.status, "ok");
+        assert_eq!(resolved.route, "gpu");
+        assert_eq!(resolved.default_model.as_deref(), Some("qwen3-4b"));
+        assert_eq!(
+            resolved.downgrade_chain,
+            vec!["qwen3-4b".to_string(), "qwen3-1.7b".to_string()]
+        );
+        assert!(resolved.warnings.iter().any(|w| w.contains("偏紧")));
+
+        // Enough free VRAM keeps the initial default.
+        let h2 = hw(true, 8.0, 8.0, 16.0, 12.0);
+        let r2 = recommend(&h2, cfg());
+        let resolved2 = resolve_loadable(&h2, &r2, cfg());
+        assert_eq!(resolved2.default_model.as_deref(), Some("qwen3-8b"));
+    }
+
+    #[test]
+    fn gpu_route_falls_back_to_cpu_when_even_4b_cannot_fit() {
+        // 24GB GPU but only 1GB free -> all GPU chain candidates fail -> CPU re-recommend.
+        let h = hw(true, 24.0, 1.0, 32.0, 25.0);
+        let r = recommend(&h, cfg());
+        assert_eq!(r.route, "gpu");
+        assert_eq!(r.default_model.as_deref(), Some("qwen3-32b"));
+        let resolved = resolve_loadable(&h, &r, cfg());
+        assert_eq!(resolved.status, "ok");
+        assert_eq!(resolved.route, "cpu");
+        assert_eq!(resolved.default_model.as_deref(), Some("qwen3-8b"));
+        assert!(resolved.warnings.iter().any(|w| w.contains("回退到 CPU")));
+    }
+
+    #[test]
+    fn cpu_route_downgrades_then_no_model_when_even_17b_cannot_fit() {
+        // 16GB RAM, only 1GB available: 4B needs 4.5, 1.7B needs 3.3 -> both fail.
+        let h = hw(false, 0.0, 0.0, 16.0, 1.0);
+        let r = recommend(&h, cfg());
+        assert_eq!(r.default_model.as_deref(), Some("qwen3-4b"));
+        let resolved = resolve_loadable(&h, &r, cfg());
+        assert_eq!(resolved.status, "no_model");
+        assert_eq!(resolved.route, "cpu");
+        assert!(resolved.user_message.contains("感谢下载"));
+
+        // 16GB RAM with 6GB available: 4B needs 4.5 (ok) -> no downgrade.
+        let h2 = hw(false, 0.0, 0.0, 16.0, 6.0);
+        let r2 = recommend(&h2, cfg());
+        assert_eq!(resolve_loadable(&h2, &r2, cfg()).default_model.as_deref(), Some("qwen3-4b"));
+
+        // 8GB RAM with 3.0GB available: 1.7B needs 3.3 -> no_model.
+        let h3 = hw(false, 0.0, 0.0, 8.0, 3.0);
+        let r3 = recommend(&h3, cfg());
+        assert_eq!(resolve_loadable(&h3, &r3, cfg()).status, "no_model");
+    }
+
+    #[test]
+    fn optional_model_load_validation_is_independent() {
+        let h = hw(false, 0.0, 0.0, 16.0, 5.0);
+        // qwen3-8b needs 5.0 + 2.0 = 7.0 -> not loadable now, but default stays 4B.
+        assert!(!optional_model_loadable(&h, "cpu", "qwen3-8b", cfg()));
+        assert!(optional_model_loadable(&h, "cpu", "qwen3-4b", cfg()));
+        let r = recommend(&h, cfg());
+        assert_eq!(r.default_model.as_deref(), Some("qwen3-4b"));
+    }
+
+    #[test]
+    fn recommendation_json_shape_is_stable() {
+        let value = serde_json::to_value(recommend(&hw(true, 8.0, 8.0, 16.0, 12.0), cfg())).unwrap();
+        let obj = value.as_object().unwrap();
+        let mut keys: Vec<&str> = obj.keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec![
+                "default_model",
+                "downgrade_chain",
+                "optional_models",
+                "reason",
+                "route",
+                "status",
+                "user_message",
+                "warnings"
+            ]
+        );
+        assert_eq!(obj["status"], "ok");
+        assert_eq!(obj["route"], "gpu");
+        assert_eq!(obj["default_model"], "qwen3-8b");
+    }
+
+    #[test]
+    fn hw_info_from_stats_uses_dashboard_sample_and_conservative_defaults() {
+        let stats = HardwareStats {
+            cpu_usage_percent: Some(10.0),
+            memory_used_bytes: 4_000_000_000,
+            memory_total_bytes: 16_000_000_000,
+            gpu_available: true,
+            gpu_name: Some("NVIDIA GeForce RTX 4060".to_string()),
+            gpu_utilization_percent: Some(5.0),
+            gpu_memory_used_bytes: Some(2_000_000_000),
+            gpu_memory_total_bytes: Some(8_000_000_000),
+            gpu_temperature_c: Some(40.0),
+            sampled_at: Some("2026-12-21T00:00:00+08:00".to_string()),
+        };
+        let info = hw_info_from_stats(&stats);
+        assert!(info.has_dedicated_gpu);
+        assert!((info.vram_total_gb - 8.0).abs() < 1e-6);
+        assert!((info.vram_free_gb - 6.0).abs() < 1e-6);
+        assert!((info.ram_total_gb - 16.0).abs() < 1e-6);
+        assert!((info.ram_available_gb - 12.0).abs() < 1e-6);
+
+        // Byte-based conversion with conservative no-GPU values (independent of the host GPU).
+        let no_gpu = hw_info_from_bytes(false, 0, 0, 16_000_000_000, 11_200_000_000, "low");
+        assert!(!no_gpu.has_dedicated_gpu);
+        assert_eq!(no_gpu.vram_total_gb, 0.0);
+        assert!((no_gpu.ram_total_gb - 16.0).abs() < 1e-6);
+        assert!((no_gpu.ram_available_gb - 11.2).abs() < 1e-6);
+        assert_eq!(no_gpu.cpu_tier, "low");
+    }
+
+    #[test]
+    fn cpu_tier_mapping_is_conservative() {
+        assert_eq!(cpu_tier_from_cores(2), "low");
+        assert_eq!(cpu_tier_from_cores(4), "low");
+        assert_eq!(cpu_tier_from_cores(8), "normal");
+        assert_eq!(cpu_tier_from_cores(0), "normal");
+    }
+
+    #[test]
+    fn invalid_local_cache_falls_back_to_bundled() {
+        let tmp = std::env::temp_dir().join(format!("llamaherd-rec-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let path = tmp.join("model-recommendation.json");
+        fs::write(&path, "{ not json }").unwrap();
+        let lib = load_library(&path);
+        assert_eq!(lib.source, "bundled");
+        assert_eq!(lib.config.catalog.len(), 7);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}

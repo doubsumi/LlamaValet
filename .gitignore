@@ -1,0 +1,14 @@
+node_modules/
+dist/
+*.local
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+src-tauri/target/
+src-tauri/gen/
+.toolchain/
+.tmp*/
+.workbuddy/
+*.log
+*.tmp
+Thumbs.db
