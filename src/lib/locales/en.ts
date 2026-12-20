@@ -852,4 +852,5 @@ export const EN = {
   "点击复制路径": "Click to copy the path",
   "卸载时的清理行为": "Uninstall cleanup behavior",
   "卸载时会询问是否保留用户数据：选择“保留”只删除程序本体；选择“不保留”会一并删除用户数据目录、日志、WebView2 用户数据，并尝试移除局域网防火墙规则（组 LlamaHerd）。程序安装目录由卸载程序自动删除。": "During uninstall you are asked whether to keep user data: choosing “Keep” only removes the program; choosing “Don't keep” also deletes the user data folder, logs, WebView2 user data, and tries to remove the LAN firewall rule (group LlamaHerd). The install folder is removed by the uninstaller automatically.",
+  "如果连接测试通过，则把这个本地代理添加到当前 Agent 的模型配置中，以便我直接从模型列表中选择使用。": "If the connection test passes, add this local proxy to the current Agent's model configuration so I can select and use it directly from the model list.",
 } as const;

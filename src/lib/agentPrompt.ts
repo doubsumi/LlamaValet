@@ -17,6 +17,7 @@ export function buildAgentPrompt(localBaseUrl: string): string {
     t("把所选 models[].id 填入请求体的 model 字段即可；如果该模型尚未运行，代理会自动停止当前实例并冷启动它"),
     t("（queue 模式会等待进行中的请求结束，最长等待 switch_behavior.max_switch_wait_sec 秒）。"),
     t("需要流式输出时设置 stream=true。切换模型后请先等待首个 token 返回。"),
+    t("如果连接测试通过，则把这个本地代理添加到当前 Agent 的模型配置中，以便我直接从模型列表中选择使用。"),
   ].join("\n");
 }
 

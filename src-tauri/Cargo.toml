@@ -1,6 +1,6 @@
 [package]
 name = "llamaherd"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "LlamaHerd - local GGUF model manager with an OpenAI-compatible routing proxy"
 authors = ["LlamaHerd"]
