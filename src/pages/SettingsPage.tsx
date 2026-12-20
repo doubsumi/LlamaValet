@@ -37,7 +37,6 @@ import { RecommendationCard } from "../components/RecommendationCard";
 import { useToast } from "../components/toast";
 import { Badge, Button, Card, Field, Modal, Switch, cx, inputClass } from "../components/ui";
 import { api, errText, type Config, type OnboardingStatus } from "../lib/api";
-import { LLAMA_CPP_RELEASES_URL } from "../lib/guide";
 import { formatBytes } from "../lib/format";
 import { approxSizeBytes, detectPlatformOs, downloadUrlFor, findCatalogModel, llamaDownloadFor } from "../lib/recommendation";
 import { normalizeDirInput } from "../lib/pathInput";
@@ -447,10 +446,13 @@ export function SettingsPage({
                             t("已在浏览器开始下载 llama-server：{file}", { file: llamaDl.fileName }),
                           );
                         } else {
-                          void openGuideLink(
-                            onboarding?.llama_cpp_releases_url ?? LLAMA_CPP_RELEASES_URL,
-                            t("已在浏览器打开 llama.cpp 发布页：下载 Windows x64 压缩包并解压即可"),
-                          );
+                          const fallbackUrl = llamaReleases?.releases_page ?? onboarding?.llama_cpp_releases_url;
+                          if (fallbackUrl) {
+                            void openGuideLink(
+                              fallbackUrl,
+                              t("已在浏览器打开 llama.cpp 发布页：下载 Windows x64 压缩包并解压即可"),
+                            );
+                          }
                         }
                       }}
                     >
