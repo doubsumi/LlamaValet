@@ -1,6 +1,13 @@
 <#
 .SYNOPSIS
-  Run Tauri CLI with the portable Rust toolchain (rustup + winlibs mingw64, GNU target).
+  Run Tauri CLI with the shared portable Rust toolchain (rustup + winlibs mingw64, GNU target).
+
+.DESCRIPTION
+  The toolchain comes from the environment, shared by every Tauri / Rust project on this
+  machine: RUSTUP_HOME, CARGO_HOME, RUSTUP_TOOLCHAIN=stable-x86_64-pc-windows-gnu and PATH
+  entries for <toolchain>\cargo\bin and <toolchain>\mingw64\bin (user-level environment
+  variables, currently E:\Toolchains\tauri-gnu). When a different Rust setup is configured
+  in the environment, it is used as-is.
 
 .EXAMPLE
   pnpm tauri dev
@@ -17,18 +24,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 
-# Reuse the portable toolchain shipped with the sibling NotosDesktopMicroNotes project
-# unless the caller already configured a Rust toolchain in the environment.
-$toolchain = 'E:\Projects\NotosDesktopMicroNotes\.toolchain'
-if (-not $env:RUSTUP_HOME -and (Test-Path (Join-Path $toolchain 'rustup'))) {
-    $env:RUSTUP_HOME = Join-Path $toolchain 'rustup'
-    $env:CARGO_HOME = Join-Path $toolchain 'cargo'
-    $env:RUSTUP_TOOLCHAIN = 'stable-x86_64-pc-windows-gnu'
-    $env:PATH = "$(Join-Path $toolchain 'cargo\bin');$(Join-Path $toolchain 'mingw64\bin');$env:PATH"
-}
-
 if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
-    [Console]::Error.WriteLine('cargo not found. Set RUSTUP_HOME / CARGO_HOME / PATH or install Rust stable.')
+    [Console]::Error.WriteLine('cargo not found. Configure the shared Rust toolchain environment (RUSTUP_HOME / CARGO_HOME / RUSTUP_TOOLCHAIN and PATH with cargo\bin + mingw64\bin) or install Rust stable.')
     exit 127
 }
 
