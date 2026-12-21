@@ -53,6 +53,7 @@ export function OnboardingModal({
   const server = status.llama_server;
   const models = status.models;
   const rec = status.recommendation;
+  const noModel = rec.status === "no_model";
   const recDefault = findCatalogModel(status.model_catalog, rec.default_model);
   const platform = detectPlatformOs();
   const llamaDl = llamaDownloadFor(status.llama_downloads, platform, lang);
@@ -242,13 +243,22 @@ export function OnboardingModal({
       }
     >
       <div className="space-y-3">
-        {!status.needs_setup && (
+        {!status.needs_setup && !noModel && (
           <div className="flex items-start gap-2.5 rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-[12.5px] leading-5 text-emerald-800">
             <PartyPopper className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{t("运行环境已就绪：llama-server 与 GGUF 模型都检测到了，点击「开始使用」选择模型即可。")}</span>
           </div>
         )}
 
+        {noModel ? (
+          <RecommendationCard
+            status={status}
+            onOpenUrl={(url, toastText) => void openLink(url, toastText)}
+            onUpdateConfig={() => void updateRecommendation()}
+            updatingConfig={updatingConfig}
+          />
+        ) : (
+          <>
         {/* Step 1: llama-server */}
         <StepCard
           index={1}
@@ -408,6 +418,8 @@ export function OnboardingModal({
             </>
           )}
         </StepCard>
+          </>
+        )}
 
         {error && (
           <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3">

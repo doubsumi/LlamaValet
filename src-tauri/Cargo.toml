@@ -1,10 +1,10 @@
 [package]
 name = "llamaherd"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 description = "LlamaHerd - local GGUF model manager with an OpenAI-compatible routing proxy"
 authors = ["LlamaHerd"]
-license = "MIT"
+license = "Apache-2.0"
 publish = false
 default-run = "llamaherd"
 

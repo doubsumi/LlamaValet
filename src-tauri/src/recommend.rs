@@ -1,4 +1,4 @@
-//! Model recommendation system (design: `docs/LlamaHerd模型推荐系统设计文档.md`).
+//! Model recommendation system (design: `docs/dev/LlamaHerd模型推荐系统设计文档.md`).
 //!
 //! Pure decision module: hardware info in, one default model + at most one optional model out,
 //! plus a load-time validation / downgrade pass. It never probes hardware itself, downloads
@@ -28,16 +28,20 @@ pub const BUNDLED_CONFIG_JSON: &str = include_str!("../../config/model-recommend
 /// `LLAMAHERD_RECOMMENDATION_GITHUB_URL`).
 const DEFAULT_GITHUB_URL: &str =
     "https://raw.githubusercontent.com/doubsumi/LlamaHerd/main/config/model-recommendation.json";
-/// Default raw Gitee source for the mapping table (override with
-/// `LLAMAHERD_RECOMMENDATION_GITEE_URL`).
-const DEFAULT_GITEE_URL: &str =
-    "https://gitee.com/doubsumi/LlamaHerd/raw/main/config/model-recommendation.json";
+/// Optional Gitee mirror source. Empty by default (no public Gitee mirror is configured);
+/// set `LLAMAHERD_RECOMMENDATION_GITEE_URL` to enable the Gitee update button.
+const DEFAULT_GITEE_URL: &str = "";
 
 /// Decimal GB (1e9 bytes) — aligns marketing capacities (8/12/16/32GB) and model sizes.
 const GB_BYTES: f64 = 1_000_000_000.0;
 
-const NO_MODEL_USER_MESSAGE: &str =
-    "当前设备内存不足，暂无法在本地运行可用模型。感谢下载！建议升级到 8GB 以上内存，或使用云端版本。";
+/// Extra headroom (GB) required by the load-time checks.
+const GPU_OVERHEAD_GB: f64 = 1.5;
+const CPU_OVERHEAD_GB: f64 = 2.0;
+
+/// `{瓶颈设备}` suggestions shown when the device cannot run any catalog model.
+const BOTTLENECK_DEVICE_RAM: &str = "内存（RAM）";
+const BOTTLENECK_DEVICE_RAM_VRAM: &str = "内存（RAM）或显存更大的独立显卡";
 
 // ---------------------------------------------------------------------------
 // Public data structures (stable JSON contract from the design doc)
@@ -150,6 +154,30 @@ pub struct RecommendationConfig {
     pub llama_server: LlamaReleases,
 }
 
+/// Why this device cannot run any catalog model (`no_model` only). Structured numbers let the
+/// UI localize the explanation; `detail` is the ready-to-show Chinese summary.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Bottleneck {
+    /// `ram` (system memory is the binding limit) | `ram_vram` (no usable GPU capacity either).
+    pub kind: String,
+    pub ram_total_gb: f64,
+    pub ram_available_gb: f64,
+    /// Available RAM needed by the smallest catalog model on the CPU route (`size + 2`).
+    pub ram_required_gb: f64,
+    /// Dedicated-GPU capacity when one was detected (`None` without a dedicated GPU).
+    #[serde(default)]
+    pub vram_total_gb: Option<f64>,
+    #[serde(default)]
+    pub vram_free_gb: Option<f64>,
+    /// Free VRAM needed by the smallest GPU-route model (`size + 1.5`).
+    #[serde(default)]
+    pub vram_required_gb: Option<f64>,
+    /// Smallest catalog model used to derive the RAM requirement (display name).
+    pub min_model: String,
+    /// Human-readable Chinese summary of the bottleneck (with the measured numbers).
+    pub detail: String,
+}
+
 /// Output of `recommend` / `resolve_loadable` (exact structure from design doc section 6).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Recommendation {
@@ -163,6 +191,9 @@ pub struct Recommendation {
     pub warnings: Vec<String>,
     pub reason: String,
     pub user_message: String,
+    /// Present only when `status == "no_model"`; explains what to upgrade.
+    #[serde(default)]
+    pub bottleneck: Option<Bottleneck>,
 }
 
 /// Public metadata about the loaded mapping table.
@@ -200,12 +231,43 @@ impl RecommendationLibrary {
     }
 }
 
+fn source_url_from_env(env_key: &str, fallback: &str) -> String {
+    std::env::var(env_key)
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| fallback.to_string())
+        .trim()
+        .to_string()
+}
+
 fn github_source_url() -> String {
-    std::env::var("LLAMAHERD_RECOMMENDATION_GITHUB_URL").unwrap_or_else(|_| DEFAULT_GITHUB_URL.to_string())
+    source_url_from_env("LLAMAHERD_RECOMMENDATION_GITHUB_URL", DEFAULT_GITHUB_URL)
 }
 
 fn gitee_source_url() -> String {
-    std::env::var("LLAMAHERD_RECOMMENDATION_GITEE_URL").unwrap_or_else(|_| DEFAULT_GITEE_URL.to_string())
+    source_url_from_env("LLAMAHERD_RECOMMENDATION_GITEE_URL", DEFAULT_GITEE_URL)
+}
+
+/// Ordered update sources for the mapping table: preferred source first, skipping
+/// unconfigured (empty) URLs and duplicates. Pure so ordering is unit-tested.
+fn ordered_sources(
+    preferred: Option<&str>,
+    github: &str,
+    gitee: &str,
+) -> Vec<(&'static str, String)> {
+    let candidates: [(&'static str, &str); 2] = match preferred {
+        Some("gitee") => [("gitee", gitee), ("github", github)],
+        _ => [("github", github), ("gitee", gitee)],
+    };
+    let mut ordered: Vec<(&'static str, String)> = Vec::new();
+    for (name, url) in candidates {
+        let url = url.trim();
+        if url.is_empty() || ordered.iter().any(|(_, existing)| existing == url) {
+            continue;
+        }
+        ordered.push((name, url.to_string()));
+    }
+    ordered
 }
 
 // ---------------------------------------------------------------------------
@@ -459,7 +521,102 @@ fn success_message(cfg: &RecommendationConfig, default_key: &str) -> String {
     )
 }
 
-fn no_model(route: &str, reason: &str) -> Recommendation {
+fn smallest_model<'a>(models: impl Iterator<Item = &'a CatalogModel>) -> Option<&'a CatalogModel> {
+    models.min_by(|a, b| {
+        a.approx_size_gb
+            .partial_cmp(&b.approx_size_gb)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    })
+}
+
+/// Catalog models the GPU route can try before falling back to the CPU route (the main
+/// downgrade chain truncated after `qwen3-4b`).
+fn gpu_route_models(cfg: &RecommendationConfig) -> Vec<&CatalogModel> {
+    let chain = &cfg.downgrade_chain;
+    let end = chain
+        .iter()
+        .position(|k| k == "qwen3-4b")
+        .map(|pos| pos + 1)
+        .unwrap_or(chain.len());
+    chain[..end].iter().filter_map(|k| model(cfg, k)).collect()
+}
+
+/// Explain which hardware holds the device back when no catalog model can run.
+fn build_bottleneck(hw: &HwInfo, cfg: &RecommendationConfig) -> Bottleneck {
+    let smallest_cpu = smallest_model(cfg.downgrade_chain.iter().filter_map(|k| model(cfg, k)));
+    let (min_model, min_size) = smallest_cpu
+        .map(|m| (m.display_name.clone(), m.approx_size_gb))
+        .unwrap_or_else(|| ("Qwen3 1.7B".to_string(), 1.3));
+    let ram_required_gb = min_size + CPU_OVERHEAD_GB;
+
+    if hw.has_dedicated_gpu {
+        let smallest_gpu = smallest_model(gpu_route_models(cfg).into_iter());
+        let vram_required_gb = smallest_gpu.map(|m| m.approx_size_gb).unwrap_or(min_size) + GPU_OVERHEAD_GB;
+        let kind = if hw.vram_total_gb + 1e-9 < vram_required_gb {
+            "ram_vram"
+        } else {
+            "ram"
+        };
+        let detail = format!(
+            "可用内存 {}GB（总内存 {}GB），运行最小模型 {} 至少需要 {}GB；可用显存 {}GB（总显存 {}GB，GPU 路线至少需要 {}GB）",
+            fmt_gb(hw.ram_available_gb),
+            fmt_gb(hw.ram_total_gb),
+            min_model,
+            fmt_gb(ram_required_gb),
+            fmt_gb(hw.vram_free_gb),
+            fmt_gb(hw.vram_total_gb),
+            fmt_gb(vram_required_gb),
+        );
+        Bottleneck {
+            kind: kind.to_string(),
+            ram_total_gb: hw.ram_total_gb,
+            ram_available_gb: hw.ram_available_gb,
+            ram_required_gb,
+            vram_total_gb: Some(hw.vram_total_gb),
+            vram_free_gb: Some(hw.vram_free_gb),
+            vram_required_gb: Some(vram_required_gb),
+            min_model,
+            detail,
+        }
+    } else {
+        let detail = format!(
+            "可用内存 {}GB（总内存 {}GB），运行最小模型 {} 至少需要 {}GB；未检测到可用的独立显卡（按 CPU 路线运行）",
+            fmt_gb(hw.ram_available_gb),
+            fmt_gb(hw.ram_total_gb),
+            min_model,
+            fmt_gb(ram_required_gb),
+        );
+        Bottleneck {
+            kind: "ram".to_string(),
+            ram_total_gb: hw.ram_total_gb,
+            ram_available_gb: hw.ram_available_gb,
+            ram_required_gb,
+            vram_total_gb: None,
+            vram_free_gb: None,
+            vram_required_gb: None,
+            min_model,
+            detail,
+        }
+    }
+}
+
+fn bottleneck_device(kind: &str) -> &'static str {
+    if kind == "ram_vram" {
+        BOTTLENECK_DEVICE_RAM_VRAM
+    } else {
+        BOTTLENECK_DEVICE_RAM
+    }
+}
+
+fn no_model_user_message(detail: &str, device: &str) -> String {
+    format!(
+        "感谢您的下载和尝试。当前设备暂时无法在本地运行可用模型：{detail}。如果想要升级设备来运行，建议升级{device}。在卸载时选择删除用户数据，能够清理干净本应用对您的设备所做的所有修改。"
+    )
+}
+
+fn no_model(hw: &HwInfo, cfg: &RecommendationConfig, route: &str, reason: &str) -> Recommendation {
+    let bottleneck = build_bottleneck(hw, cfg);
+    let user_message = no_model_user_message(&bottleneck.detail, bottleneck_device(&bottleneck.kind));
     Recommendation {
         status: "no_model".to_string(),
         route: route.to_string(),
@@ -468,7 +625,8 @@ fn no_model(route: &str, reason: &str) -> Recommendation {
         downgrade_chain: Vec::new(),
         warnings: Vec::new(),
         reason: reason.to_string(),
-        user_message: NO_MODEL_USER_MESSAGE.to_string(),
+        user_message,
+        bottleneck: Some(bottleneck),
     }
 }
 
@@ -524,15 +682,16 @@ fn ok_recommendation(
         warnings,
         reason,
         user_message: success_message(cfg, default_key),
+        bottleneck: None,
     }
 }
 
 fn recommend_cpu(hw: &HwInfo, cfg: &RecommendationConfig) -> Recommendation {
     if hw.ram_total_gb + 1e-9 < cfg.cpu_route.min_total_gb {
-        return no_model("cpu", "可用内存不足");
+        return no_model(hw, cfg, "cpu", "可用内存不足");
     }
     let Some(tier) = find_tier(&cfg.cpu_route, hw.ram_total_gb) else {
-        return no_model("cpu", "可用内存不足");
+        return no_model(hw, cfg, "cpu", "可用内存不足");
     };
     let default_key = if hw.cpu_tier.eq_ignore_ascii_case("low") {
         tier.low_cpu_default_model.clone().unwrap_or_else(|| tier.default_model.clone())
@@ -617,7 +776,7 @@ fn resolve_cpu(hw: &HwInfo, rec: &Recommendation, cfg: &RecommendationConfig) ->
             return downgraded_recommendation(hw, cfg, "cpu", key, &rec.optional_models);
         }
     }
-    no_model("cpu", "可用内存不足")
+    no_model(hw, cfg, "cpu", "可用内存不足")
 }
 
 fn resolve_gpu(hw: &HwInfo, rec: &Recommendation, cfg: &RecommendationConfig) -> Recommendation {
@@ -686,7 +845,22 @@ pub fn optional_model_loadable(hw: &HwInfo, route: &str, key: &str, cfg: &Recomm
 
 async fn fetch_text(url: &str) -> Result<String, String> {
     let mut cmd = tokio::process::Command::new("curl.exe");
-    cmd.args(["-fsSL", "--ssl-no-revoke", "--max-time", "20", "--retry", "1", "-A", "LlamaHerd", "--", url]);
+    cmd.args([
+        "-fsSL",
+        "--ssl-no-revoke",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--max-time",
+        "20",
+        "--retry",
+        "1",
+        "-A",
+        "LlamaHerd",
+        "--",
+        url,
+    ]);
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::piped());
     cmd.stderr(std::process::Stdio::piped());
@@ -722,13 +896,10 @@ pub async fn update_from_remote(
     preferred: Option<&str>,
     cache_path: &Path,
 ) -> Result<RecommendationLibrary, String> {
-    let github = github_source_url();
-    let gitee = gitee_source_url();
-    let ordered: Vec<(&str, String)> = match preferred {
-        Some("gitee") => vec![("gitee", gitee), ("github", github)],
-        Some("github") => vec![("github", github), ("gitee", gitee)],
-        _ => vec![("github", github), ("gitee", gitee)],
-    };
+    let ordered = ordered_sources(preferred, &github_source_url(), &gitee_source_url());
+    if ordered.is_empty() {
+        return Err("未配置可用的推荐配置更新源（请检查 GitHub / Gitee 地址或环境变量）".to_string());
+    }
     let mut errors: Vec<String> = Vec::new();
     for (name, url) in ordered {
         match fetch_text(&url).await {
@@ -747,9 +918,6 @@ pub async fn update_from_remote(
     }
     Err(format!("更新推荐配置失败（{}）", errors.join("；")))
 }
-
-// RwLock import is used by state.rs indirectly? Keep a helper-free module; remove unused import risk:
-// (no RwLock used here — state owns it.)  -- see below: unused import would warn, so we don't import it.
 
 #[cfg(test)]
 mod tests {
@@ -817,7 +985,29 @@ mod tests {
         assert_eq!(r.default_model, None);
         assert!(r.optional_models.is_empty());
         assert!(r.downgrade_chain.is_empty());
-        assert!(r.user_message.contains("感谢下载"));
+        assert!(r.user_message.contains("感谢您的下载和尝试"));
+        assert!(r.user_message.contains("卸载时选择删除用户数据"));
+        assert!(r.user_message.contains("建议升级内存（RAM）"));
+        let bn = r.bottleneck.expect("no_model must carry a bottleneck");
+        assert_eq!(bn.kind, "ram");
+        assert_eq!(bn.min_model, "Qwen3 1.7B");
+        assert!((bn.ram_required_gb - 3.3).abs() < 1e-6);
+        assert!((bn.ram_available_gb - 2.8).abs() < 1e-6);
+        assert!(bn.detail.contains("可用内存 2.8GB"));
+        assert!(bn.vram_required_gb.is_none());
+    }
+
+    #[test]
+    fn no_model_with_small_gpu_reports_ram_vram_bottleneck() {
+        // 2GB dedicated GPU (below the 4GB VRAM route minimum) and 4GB RAM.
+        let r = recommend(&hw(true, 2.0, 2.0, 4.0, 2.8), cfg());
+        assert_eq!(r.status, "no_model");
+        let bn = r.bottleneck.expect("no_model must carry a bottleneck");
+        assert_eq!(bn.kind, "ram_vram");
+        assert_eq!(bn.vram_total_gb, Some(2.0));
+        assert!((bn.vram_required_gb.unwrap() - 4.0).abs() < 1e-6);
+        assert!(bn.detail.contains("可用显存 2GB"));
+        assert!(r.user_message.contains("显存更大的独立显卡"));
     }
 
     #[test]
@@ -933,7 +1123,8 @@ mod tests {
         let resolved = resolve_loadable(&h, &r, cfg());
         assert_eq!(resolved.status, "no_model");
         assert_eq!(resolved.route, "cpu");
-        assert!(resolved.user_message.contains("感谢下载"));
+        assert!(resolved.user_message.contains("感谢您的下载和尝试"));
+        assert!(resolved.bottleneck.is_some());
 
         // 16GB RAM with 6GB available: 4B needs 4.5 (ok) -> no downgrade.
         let h2 = hw(false, 0.0, 0.0, 16.0, 6.0);
@@ -965,6 +1156,7 @@ mod tests {
         assert_eq!(
             keys,
             vec![
+                "bottleneck",
                 "default_model",
                 "downgrade_chain",
                 "optional_models",
@@ -978,6 +1170,31 @@ mod tests {
         assert_eq!(obj["status"], "ok");
         assert_eq!(obj["route"], "gpu");
         assert_eq!(obj["default_model"], "qwen3-8b");
+        assert!(obj["bottleneck"].is_null());
+    }
+
+    #[test]
+    fn update_sources_order_skips_empty_and_dedupes() {
+        assert_eq!(
+            ordered_sources(None, "https://a", ""),
+            vec![("github", "https://a".to_string())]
+        );
+        assert_eq!(
+            ordered_sources(None, "https://a", "https://b")
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            vec!["github", "gitee"]
+        );
+        assert_eq!(
+            ordered_sources(Some("gitee"), "https://a", "https://b")
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            vec!["gitee", "github"]
+        );
+        assert_eq!(ordered_sources(Some("github"), "https://a", "https://a").len(), 1);
+        assert!(ordered_sources(None, "", "").is_empty());
     }
 
     #[test]

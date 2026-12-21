@@ -246,6 +246,22 @@ export interface CatalogModel {
   file_name_hint: string;
 }
 
+export interface RecommendationBottleneck {
+  /** `ram` | `ram_vram` */
+  kind: "ram" | "ram_vram";
+  ram_total_gb: number;
+  ram_available_gb: number;
+  /** Available RAM needed by the smallest catalog model on the CPU route. */
+  ram_required_gb: number;
+  vram_total_gb: number | null;
+  vram_free_gb: number | null;
+  vram_required_gb: number | null;
+  /** Smallest catalog model used to derive the requirement (display name). */
+  min_model: string;
+  /** Chinese summary of the bottleneck (English UI composes its own from the fields). */
+  detail: string;
+}
+
 export interface ModelRecommendation {
   status: "ok" | "no_model";
   route: "gpu" | "cpu";
@@ -255,6 +271,8 @@ export interface ModelRecommendation {
   warnings: string[];
   reason: string;
   user_message: string;
+  /** Present only for `no_model`: what holds the device back and what to upgrade. */
+  bottleneck: RecommendationBottleneck | null;
 }
 
 export interface LlamaDownload {

@@ -660,7 +660,7 @@ export function SettingsPage({
         <Section
           icon={<Sparkles className="h-[18px] w-[18px]" />}
           title={t("模型推荐配置")}
-          desc={t("决定新手引导与推荐弹窗中的模型清单、显存/内存分档与降档规则。更新只会在你点击按钮时联网，从 GitHub 或 Gitee 获取最新配置文件。")}
+          desc={t("决定新手引导与推荐弹窗中的模型清单、显存/内存分档与降档规则。更新只会在你点击按钮时联网，从 GitHub 或已配置的 Gitee 镜像获取最新配置文件。")}
           action={
             <Button
               variant="secondary"
@@ -703,16 +703,18 @@ export function SettingsPage({
                   onClick={() => void updateRecommendation("github")}
                 >
                   {t("从 GitHub 更新")}</Button>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  icon={<RefreshCw className="h-3.5 w-3.5" />}
-                  loading={updatingRecommendation === "gitee"}
-                  disabled={updatingRecommendation !== null || !isActive}
-                  data-tooltip={recConfigInfo?.gitee_url ?? t("从 Gitee 获取最新推荐配置")}
-                  onClick={() => void updateRecommendation("gitee")}
-                >
-                  {t("从 Gitee 更新")}</Button>
+                {recConfigInfo?.gitee_url && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    icon={<RefreshCw className="h-3.5 w-3.5" />}
+                    loading={updatingRecommendation === "gitee"}
+                    disabled={updatingRecommendation !== null || !isActive}
+                    data-tooltip={recConfigInfo.gitee_url}
+                    onClick={() => void updateRecommendation("gitee")}
+                  >
+                    {t("从 Gitee 更新")}</Button>
+                )}
               </div>
             </div>
           </div>

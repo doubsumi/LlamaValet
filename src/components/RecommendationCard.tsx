@@ -5,9 +5,15 @@ import { formatBytes } from "../lib/format";
 import { approxSizeBytes, downloadUrlFor, recommendationModels } from "../lib/recommendation";
 import type { OnboardingStatus } from "../lib/api";
 
+function fmtGb(v: number): string {
+  const rounded = Math.round(v);
+  return Math.abs(v - rounded) < 0.05 ? String(rounded) : v.toFixed(1);
+}
+
 /**
  * Lightweight recommendation summary from the model recommendation system: one default model
  * (+ optional model) with reason/warnings and a language-matched direct download link.
+ * For `no_model` devices it explains the bottleneck and the uninstall cleanup hint instead.
  */
 export function RecommendationCard({
   status,
@@ -27,12 +33,55 @@ export function RecommendationCard({
   const { defaultModel, optionalModels } = recommendationModels(status);
 
   if (rec.status === "no_model" || !defaultModel) {
+    const bn = rec.bottleneck;
+    const detail = bn
+      ? lang === "zh"
+        ? bn.detail
+        : bn.kind === "ram_vram" &&
+            bn.vram_free_gb != null &&
+            bn.vram_total_gb != null &&
+            bn.vram_required_gb != null
+          ? t(
+              "可用内存 {available}GB（总内存 {total}GB），运行最小模型 {model} 至少需要 {required}GB；可用显存 {vramFree}GB（总显存 {vramTotal}GB，GPU 路线至少需要 {vramRequired}GB）",
+              {
+                available: fmtGb(bn.ram_available_gb),
+                total: fmtGb(bn.ram_total_gb),
+                model: bn.min_model,
+                required: fmtGb(bn.ram_required_gb),
+                vramFree: fmtGb(bn.vram_free_gb),
+                vramTotal: fmtGb(bn.vram_total_gb),
+                vramRequired: fmtGb(bn.vram_required_gb),
+              },
+            )
+          : t("可用内存 {available}GB（总内存 {total}GB），运行最小模型 {model} 至少需要 {required}GB", {
+              available: fmtGb(bn.ram_available_gb),
+              total: fmtGb(bn.ram_total_gb),
+              model: bn.min_model,
+              required: fmtGb(bn.ram_required_gb),
+            })
+      : rec.reason;
+    const device = bn
+      ? bn.kind === "ram_vram"
+        ? t("内存（RAM）或显存更大的独立显卡")
+        : t("内存（RAM）")
+      : null;
     return (
       <div className={cx("rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3.5", className)}>
-        <p className="text-[12.5px] leading-5 text-amber-800">
-          {lang === "zh"
-            ? rec.user_message
-            : t("当前设备内存不足，暂无法在本地运行可用模型。感谢下载！建议升级到 8GB 以上内存，或使用云端版本。")}
+        <p className="text-[12.5px] font-semibold leading-5 text-amber-900">{t("感谢您的下载和尝试。")}</p>
+        <p className="mt-1 text-[12px] leading-5 text-amber-800">
+          {t("当前设备暂时无法在本地运行可用模型。")}
+        </p>
+        <p className="mt-1.5 text-[12px] leading-5 text-amber-900">
+          <span className="font-medium">{t("瓶颈原因：")}</span>
+          {detail}
+        </p>
+        {device && (
+          <p className="mt-1 text-[12px] leading-5 text-amber-900">
+            {t("如果想要升级设备来运行，建议升级{device}。", { device })}
+          </p>
+        )}
+        <p className="mt-1.5 text-[11.5px] leading-5 text-amber-800">
+          {t("在卸载时选择删除用户数据，能够清理干净本应用对您的设备所做的所有修改。")}
         </p>
       </div>
     );
