@@ -1,6 +1,5 @@
 <p align="center">
-  <!-- Logo：选定最终 logo 后替换 docs/assets/logo.svg 即可，无需改动本行 -->
-  <img src="docs/assets/logo.svg" alt="LlamaValet logo" width="112" height="112" />
+  <img src="docs/assets/logo.png" alt="LlamaValet logo" width="112" height="112" style="border-radius: 24px" />
 </p>
 
 <h1 align="center">LlamaValet</h1>
@@ -15,8 +14,7 @@
 </p>
 
 <p align="center">
-  <!-- 截图占位：选定 logo 后，把 docs/assets/screenshot-placeholder.svg 换成实际截图并更新本行 src -->
-  <img src="docs/assets/screenshot-placeholder.svg" alt="LlamaValet 默认页面（含新手引导窗口）截图占位" width="880" />
+  <img src="docs/assets/screenshot-placeholder.svg" alt="LlamaValet 界面示意（默认页面含新手引导窗口）" width="880" />
 </p>
 
 ---
@@ -25,16 +23,19 @@ LlamaValet 是一款面向 Windows 的本地大模型管理与推理路由工具
 
 > 干净、绿色、克制、简洁优雅：所有数据留在本机，应用启动不联网，只有你主动点击下载或更新时才会访问网络。
 
+完整改动记录见 [CHANGELOG.md](CHANGELOG.md)。
+
 ## 特性
 
-- **新手引导**：首次启动自动检测 `llama-server.exe` 与本地 GGUF 模型；根据显存与内存推荐合适模型与下载直链（中文界面走国内镜像，英文界面走 Hugging Face）。
+- **新手引导**：首次启动自动检测 `llama-server.exe` 与本地 GGUF 模型；根据显存与内存推荐合适模型与下载直链（中文界面走国内镜像，英文界面走 Hugging Face），配置不足时说明瓶颈并给出升级建议。
 - **模型管理**：按目录扫描 `.gguf` 文件，自动合并分片，识别量化方式、架构与 MoE；支持批量扫描与模型参数编辑。
-- **本地推理**：一键启动 / 停止 `llama-server`，实时查看日志与加载进度，失败时给出原因与可复制的排错报告。
+- **本地推理**：一键启动 / 停止 `llama-server`，实时查看日志与加载进度，失败时给出原因与可一键复制的排错报告。
 - **智能路由代理**：一个本地端口暴露 OpenAI 兼容 API；请求中的 `model` 字段可指定任意已登记模型，未运行时自动切换活跃实例；支持流式输出（SSE）与切换排队策略。
 - **Agent 接入**：提供 `/api/agent/config` 配置发现接口与可一键复制的 Agent 引导 Prompt，兼容 Cline、Continue、Cursor、OpenWebUI、Cherry Studio 等客户端。
 - **实时监控**：Dashboard 展示活跃实例、生成速度、上下文进度、token 统计与 CPU / 内存 / GPU 占用；会话页提供逐请求指标与原始指标数据。
 - **局域网访问（可选）**：开启后将代理监听到局域网地址，自动管理 Windows 防火墙规则（需一次 UAC 授权），默认仅监听 `127.0.0.1`。
 - **个性化**：中英文界面（首次启动跟随系统语言）、明暗主题、自定义背景图与透明度调节。
+- **日志与存储管理**：可删除历史日志、在设置中查看应用占用的全部目录与体积。
 - **卸载可还原**：卸载时可以选择保留或删除用户数据；选择删除会一并清理 `%APPDATA%\llama-valet`、WebView2 用户数据与防火墙规则。
 
 ## 系统要求
@@ -48,12 +49,12 @@ LlamaValet 是一款面向 Windows 的本地大模型管理与推理路由工具
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/doubsumi/LlamaValet/releases) 下载最新版本：
+前往 [Releases](https://github.com/doubsumi/LlamaValet/releases) 下载最新版本（当前 [v0.1.1](docs/release-notes/v0.1.1.md)）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装版 | `LlamaValet_<版本>_x64-setup.exe` | 按向导安装，生成开始菜单 / 桌面快捷方式，可在系统设置中卸载 |
-| 绿色解压版 | `LlamaValet_<版本>_x64-portable.zip` | 解压到任意目录，双击 `LlamaValet.exe` 即可运行 |
+| 安装版 | `LlamaValet_0.1.1_x64-setup.exe` | 按向导安装，生成开始菜单 / 桌面快捷方式，可在系统设置中卸载 |
+| 绿色解压版 | `LlamaValet_0.1.1_x64-portable.zip` | 解压到任意目录，双击 `LlamaValet.exe` 即可运行 |
 
 应用数据保存在 `%APPDATA%\llama-valet\`，与安装方式无关。
 
@@ -78,6 +79,7 @@ LlamaValet 是一款面向 Windows 的本地大模型管理与推理路由工具
 | `logs\` | 每次启动 `llama-server` 的日志文件 |
 
 - 应用**启动与检测过程不发起任何网络请求**，也不会在后台静默联网。
+- 模型推荐配置、模型下载页与 llama-server 下载链接均已集中整理在 [`config/model-recommendation.json`](config/model-recommendation.json)，应用代码内不散落外链。
 - 下载模型 / llama-server、打开模型页面、更新推荐配置，都只会在你**明确点击**对应按钮时通过系统默认浏览器或显式命令访问网络。
 - 在「应用设置 → 语言」切换界面语言，在「应用设置 → 存储位置与卸载清理」查看应用会创建或占用的所有目录。
 
@@ -113,7 +115,7 @@ pnpm tauri dev        # 开发模式运行桌面应用
 pnpm build            # 前端类型检查与构建
 cd src-tauri; cargo test   # Rust 单元测试
 pnpm tauri build      # 构建安装包
-pnpm icons            # 由 docs/assets/logo.svg 重新生成应用图标
+pnpm icons            # 由 docs/assets/logo.png 重新生成应用图标
 ```
 
 ## 许可证
