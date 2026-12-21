@@ -563,3 +563,43 @@ html.dark .hover\:ring-violet-300\/70:hover {
   --tw-ring-color: rgba(167, 139, 250, 0.55);
 }
 
+
+/* Dashboard active-model card: black-gray gradient by day (base classes in
+   Dashboard.tsx); in dark mode restore the earlier indigo/violet night palette. */
+html.dark .hero-active-card {
+  background-image: linear-gradient(to bottom right, #0f172a, #1c1a4d, #312e81);
+  box-shadow: 0 10px 15px -3px rgba(49, 46, 129, 0.2), 0 4px 6px -4px rgba(49, 46, 129, 0.2);
+}
+html.dark .hero-blob-a {
+  background-color: rgba(99, 102, 241, 0.25);
+}
+html.dark .hero-blob-b {
+  background-color: rgba(139, 92, 246, 0.2);
+}
+html.dark .hero-active-card .text-neutral-300\/80 {
+  color: rgba(199, 210, 254, 0.8);
+}
+html.dark .hero-active-card .text-neutral-300\/70 {
+  color: rgba(199, 210, 254, 0.7);
+}
+html.dark .hero-active-card .text-neutral-200\/75 {
+  color: rgba(224, 231, 255, 0.75);
+}
+html.dark .hero-active-card .text-neutral-200\/70 {
+  color: rgba(224, 231, 255, 0.7);
+}
+html.dark .hero-active-card .text-neutral-400\/40 {
+  color: rgba(165, 180, 252, 0.4);
+}
+html.dark .hero-active-card .text-neutral-200 {
+  color: #c7d2fe;
+}
+html.dark .hero-active-card .text-neutral-100 {
+  color: #e0e7ff;
+}
+html.dark .hero-active-card .text-neutral-700 {
+  color: #4f46e5;
+}
+html.dark .hero-active-card .hover\:bg-neutral-100:hover {
+  background-color: #eef2ff;
+}

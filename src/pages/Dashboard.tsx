@@ -228,9 +228,9 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
 
       {/* Row 1: active instance + global stats + hardware */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className="relative flex flex-col overflow-hidden rounded-2xl bg-gradient-to-br from-black via-neutral-900 to-neutral-600 p-6 text-white shadow-lg shadow-black/25 xl:col-span-5">
-          <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-white/10 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-32 -right-10 h-64 w-64 rounded-full bg-white/[0.06] blur-3xl" />
+        <div className="hero-active-card relative flex flex-col overflow-hidden rounded-2xl bg-gradient-to-br from-black via-neutral-900 to-neutral-600 p-6 text-white shadow-lg shadow-black/25 xl:col-span-5">
+          <div className="hero-blob-a pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-white/10 blur-3xl" />
+          <div className="hero-blob-b pointer-events-none absolute -bottom-32 -right-10 h-64 w-64 rounded-full bg-white/[0.06] blur-3xl" />
 
           <div className="relative flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
