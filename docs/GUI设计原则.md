@@ -1,4 +1,4 @@
-# LlamaHerd GUI 设计原则
+# LlamaValet GUI 设计原则
 
 > 适用范围：所有页面（Dashboard / 模型 / 会话 / 设置）与弹窗、提示、表格。
 > 与《设计文档》冲突时以设计文档为准；本文件定义交互与视觉的一致性细则，新增页面与控件必须遵守。
@@ -129,7 +129,7 @@
 ### 10.2 Sidebar 底部与日 / 夜间主题
 
 - 原左下角「运行环境」状态卡移除；底部改为一行两个按钮：「设置」按钮（齿轮 + 文案，跳转设置页；当前在设置页时高亮）与日/夜间模式图标按钮（浅色显示 `Moon`，深色显示 `Sun`，`aria-label` + tooltip「切换到夜间模式 / 日间模式」）。
-- 主题持久化在 `localStorage["llamaherd.theme"]`（`light` / `dark`，默认浅色）；`main.tsx` 在首帧渲染前应用 `html.dark`，避免闪烁。
+- 主题持久化在 `localStorage["llamavalet.theme"]`（`light` / `dark`，默认浅色）；`main.tsx` 在首帧渲染前应用 `html.dark`，避免闪烁。
 - 深色主题通过 `index.css` 中 `html.dark` 作用域的覆盖样式实现：页面底色、卡片/输入/浮层表面（`bg-white`）、柔和底色（`slate-50/100` 与 `indigo/emerald/amber/rose/sky-50` 系）、文字（`slate-400…900`）、描边与 Badge 的 ring 色、渐变浅色 stop、悬停/按下态同步映射到夜间色板。
 - 深色原生区域（Sidebar、Dashboard Hero 渐变卡、主按钮渐变、Tooltip、警告横幅的深色文字）保持原有颜色，不参与覆盖；新增浅色样式时必须同时补充对应的 `html.dark` 覆盖规则。
 
@@ -142,7 +142,7 @@
 ### 10.4 新手引导弹窗（OnboardingModal）
 
 - 触发：应用启动即后台静默检测（不阻塞界面、不显示加载遮罩）；检测完成且 `needs_setup`（缺少 llama-server 或没有 GGUF 模型）时自动弹出；每次应用运行最多自动弹出一次，「稍后再说」或关闭后本会话不再自动弹（设置页引导始终可用）。若检测自动补齐了 llama-server / 模型（`auto_configured` / `auto_registered`）且环境已就绪，则不弹窗，改为 toast 告知「已自动配置 llama-server，已自动登记 N 个模型，可以直接开始使用」。
-- 结构：Modal（`size=md`，不响应遮罩点击关闭，进行中操作时禁用关闭与页脚按钮；Esc 同样受锁定保护），标题「欢迎使用 LlamaHerd」，图标 `Sparkles`；顶部说明条；两张步骤卡（序号圆点 → 完成后变 emerald 对勾；右侧状态徽章「已配置 / 已自动找到 / 未检测到 / 已登记 N 个」）：
+- 结构：Modal（`size=md`，不响应遮罩点击关闭，进行中操作时禁用关闭与页脚按钮；Esc 同样受锁定保护），标题「欢迎使用 LlamaValet」，图标 `Sparkles`；顶部说明条；两张步骤卡（序号圆点 → 完成后变 emerald 对勾；右侧状态徽章「已配置 / 已自动找到 / 未检测到 / 已登记 N 个」）：
   1. **llama-server 推理引擎**：未检测到时显示说明 + 主按钮「下载 llama-server」（`open_external_url` 打开官方 releases 页并 toast 提示）、「自动查找」（在常见位置查找并 `--version` 校验：单个直接校验并保存配置；多个在卡片内列候选点选；0 个就地 amber 提示下一步）、「选择 llama-server.exe…」（文件对话框，过滤 exe；校验失败显示具体原因且不保存）；下方 3 步编号说明（下载 → 解压 → 自动查找/手动选择）。
   2. **GGUF 模型文件**：没有模型时显示硬件推荐卡（「根据你的配置推荐」+ 模型名 + 量化 Badge + 约体积 + 推荐理由 + 内存/显存/GPU 摘要与文件名参考）、主按钮「下载推荐 GGUF」（打开 Hugging Face 模型页并 toast 提示）、「选择 GGUF 文件…」（`add_model_file`，已存在时提示已在列表中）、「选择模型目录…」（目录对话框 → 追加扫描根并 `scan_models`，无有效 GGUF 时提示改选文件）；下方 3 步编号说明。
 - 反馈：所有按钮带 loading（禁用其它操作）；每个动作完成后自动重新检测并刷新弹窗内容；两者就绪时顶部出现 emerald 庆祝条，页脚出现主按钮「开始使用」；错误统一显示在弹窗底部 amber 面板（原因 + 下一步）。

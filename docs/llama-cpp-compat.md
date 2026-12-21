@@ -27,7 +27,7 @@ llamacpp:n_busy_slots_per_decode
 llamacpp:prompt_cache_disk_* (含 {reason="..."} 标签)
 ```
 
-LlamaHerd 的映射（`src-tauri/src/metrics.rs`）：
+LlamaValet 的映射（`src-tauri/src/metrics.rs`）：
 
 | 快照字段 | 读取指标 | 说明 |
 | --- | --- | --- |
@@ -77,7 +77,7 @@ LlamaHerd 的映射（`src-tauri/src/metrics.rs`）：
 - `POST /v1/chat/completions`：支持 `stream: true` SSE；b13435 推理模型的思考内容位于 `reasoning_content` 字段（`content` 可能为空）。
 - `--metrics`：b13435 支持，启动命令行已始终附带。
 - `--n-cpu-moe` / `--n-gpu-layers`：b13435 支持；`-1` 通过"不传 `--n-gpu-layers`" 表达（由 llama.cpp 自动决定）。
-- `/slots` 的 `params` 字段较大，LlamaHerd 仅解析 `is_processing` 与 `next_token[].n_decoded`。
+- `/slots` 的 `params` 字段较大，LlamaValet 仅解析 `is_processing` 与 `next_token[].n_decoded`。
 
 ## 新增版本时的检查清单
 

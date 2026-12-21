@@ -186,7 +186,7 @@ try {
           if ($port -lt 1 -or $port -gt 65535) { throw 'invalid port' }
           if ($old -and $old -ne $rule) { Remove-NetFirewallRule -DisplayName $old -ErrorAction SilentlyContinue }
           Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue
-          New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Private -Group 'LlamaHerd' -Description 'LlamaHerd OpenAI-compatible routing proxy' | Out-Null
+          New-NetFirewallRule -DisplayName $rule -Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Private -Group 'LlamaValet' -Description 'LlamaValet OpenAI-compatible routing proxy' | Out-Null
           $writer.WriteLine('OK')
         }
         'REMOVE' {
@@ -469,7 +469,7 @@ fn spawn_launcher(worker_encoded: &str) -> Result<Child, String> {
 #[cfg(windows)]
 async fn open_session() -> Result<ElevatedSession, String> {
     let pipe_short = format!(
-        "llamaherd-elev-{}-{}",
+        "llamavalet-elev-{}-{}",
         std::process::id(),
         uuid::Uuid::new_v4().simple()
     );
@@ -757,8 +757,8 @@ mod tests {
 
     #[test]
     fn worker_script_connects_pipe_and_handles_commands() {
-        let worker = worker_script("llamaherd-elev-1-abc");
-        assert!(worker.contains("NamedPipeClientStream('.', 'llamaherd-elev-1-abc'"));
+        let worker = worker_script("llamavalet-elev-1-abc");
+        assert!(worker.contains("NamedPipeClientStream('.', 'llamavalet-elev-1-abc'"));
         assert!(worker.contains("$namePattern = '^[A-Za-z0-9 _-]{1,64}$'"));
         assert!(worker.contains("New-NetFirewallRule -DisplayName $rule"));
         assert!(worker.contains("-Direction Inbound -Protocol TCP -LocalPort $port -Action Allow -Profile Private"));

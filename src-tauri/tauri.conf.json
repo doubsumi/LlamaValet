@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LlamaHerd",
+  "productName": "LlamaValet",
   "version": "0.1.2",
-  "identifier": "com.llamaherd.desktop",
+  "identifier": "com.llamavalet.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "LlamaHerd",
+        "title": "LlamaValet",
         "width": 1560,
         "height": 1000,
         "minWidth": 1180,

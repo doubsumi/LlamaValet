@@ -27,8 +27,8 @@ export const EN = {
     "Scan local GGUF models and register them in the library; sharded files are automatically merged by name.",
   "当前活跃模型上的推理会话：实时推理指标（/metrics 与 /slots）、原始指标数据与 llama-server 日志尾行。":
     "Inference sessions on the active model: live metrics (/metrics and /slots), raw metric data and the llama-server log tail.",
-  "所有更改在点击「保存更改」后写入 %APPDATA%llama-hubconfig.json。":
-    "Changes are written to %APPDATA%\\llama-hub\\config.json after you click “Save changes”.",
+  "所有更改在点击「保存更改」后写入 %APPDATA%llama-valetconfig.json。":
+    "Changes are written to %APPDATA%\\llama-valet\\config.json after you click “Save changes”.",
   "有未保存的更改": "Unsaved changes",
   "撤销": "Undo",
   "保存更改": "Save changes",
@@ -81,7 +81,7 @@ export const EN = {
   "网址": "Website",
   "版本": "Version",
   "已在浏览器打开作者网站": "Opened the author's website in your browser",
-  "LlamaHerd — 本地大模型管理台": "LlamaHerd — local LLM console",
+  "LlamaValet — 本地大模型管理台": "LlamaValet — local LLM console",
   "干净、绿色、克制、简洁优雅。": "Clean, green, restrained, simple and elegant.",
 
   // ---- Dashboard: hero -----------------------------------------------------
@@ -327,8 +327,8 @@ export const EN = {
 
   // ---- Start model modal ---------------------------------------------------
   "启动模型": "Start model",
-  "确认本次启动参数后，LlamaHerd 将停止当前实例（若有）并启动 llama-server 提供推理服务。":
-    "Confirm the launch parameters; LlamaHerd stops the current instance (if any) and starts llama-server.",
+  "确认本次启动参数后，LlamaValet 将停止当前实例（若有）并启动 llama-server 提供推理服务。":
+    "Confirm the launch parameters; LlamaValet stops the current instance (if any) and starts llama-server.",
   "启动推理服务": "Start inference service",
   "重试启动": "Retry",
   "共 {shard_count}个分片，llama-server 将加载主文件并自动读取其余分片":
@@ -476,8 +476,8 @@ export const EN = {
   "该目录已在扫描根目录列表中": "This folder is already in the scan roots list",
   "代理端口": "Proxy port",
   "代理端口 (proxy_port)": "Proxy port (proxy_port)",
-  "Agent 客户端连接 LlamaHerd 的入口端口（OpenAI 兼容）。llama-server 本身固定监听 127.0.0.1:8080，不对外暴露。":
-    "The port agent clients use to reach LlamaHerd (OpenAI compatible). llama-server itself always listens on 127.0.0.1:8080 and is never exposed.",
+  "Agent 客户端连接 LlamaValet 的入口端口（OpenAI 兼容）。llama-server 本身固定监听 127.0.0.1:8080，不对外暴露。":
+    "The port agent clients use to reach LlamaValet (OpenAI compatible). llama-server itself always listens on 127.0.0.1:8080 and is never exposed.",
   "代理端口需为 1024-65535 之间的整数": "The proxy port must be an integer between 1024 and 65535",
   "8080 是 llama-server 专用端口，请改用其他端口": "8080 is reserved for llama-server — pick another port",
   "范围 1024-65535（排除 8080）。保存后代理监听立即切换到新端口；若已开启局域网访问，会同步更新防火墙规则。":
@@ -611,7 +611,7 @@ export const EN = {
   "局域网 Agent 可访问": "LAN agents can reach",
 
   // ---- Onboarding ----------------------------------------------------------
-  "欢迎使用 LlamaHerd": "Welcome to LlamaHerd",
+  "欢迎使用 LlamaValet": "Welcome to LlamaValet",
   "首次使用引导：两步准备好本地模型环境，全部在本机完成。":
     "First-run guide: get your local model environment ready in two steps, entirely on this machine.",
   "稍后再说": "Later",
@@ -624,7 +624,7 @@ export const EN = {
   "仍未检测完整，请按引导继续操作": "Detection is still incomplete — follow the guide to continue",
   "llama-server 推理引擎": "llama-server inference engine",
   "已自动找到": "Found automatically",
-  "LlamaHerd 通过 llama.cpp 的": "LlamaHerd runs models through llama.cpp's",
+  "LlamaValet 通过 llama.cpp 的": "LlamaValet runs models through llama.cpp's",
   "运行模型，目前还没有检测到它。": "to run models, but it has not been detected yet.",
   "选择 llama-server.exe…": "Choose llama-server.exe…",
   "手动选择已经解压好的 llama-server.exe": "Pick the llama-server.exe you already extracted",
@@ -687,8 +687,8 @@ export const EN = {
     "Click to copy the onboarding prompt for agents; paste it into Cline / Continue or any agent and it will read the local config and call your models",
   "已复制 Agent 引导 Prompt，直接发送给你的 Agent 即可接入":
     "Copied the agent onboarding prompt — send it to your agent to connect",
-  "你可以使用本机 LlamaHerd 提供的本地模型推理服务。":
-    "You can use the local model inference service provided by LlamaHerd on this machine.",
+  "你可以使用本机 LlamaValet 提供的本地模型推理服务。":
+    "You can use the local model inference service provided by LlamaValet on this machine.",
   "先 GET {configUrl}，读取 proxy.local_base_url 与 models 数组；":
     "First GET {configUrl} and read proxy.local_base_url and the models array;",
   "按任务需要从 models[].id 中选择一个模型（优先 recommended=true / is_active=true）。":
@@ -800,8 +800,8 @@ export const EN = {
   "版本 {version} · 更新于 {updated_at} · 共 {model_count} 个模型 · 来源：{source}":
     "Version {version} · updated {updated_at} · {model_count} models · source: {source}",
   "正在读取推荐配置信息…": "Loading recommendation config info…",
-  "配置文件保存在 %APPDATA%\\llama-hub\\model-recommendation.json；更新失败时保留当前配置。":
-    "The config is saved at %APPDATA%\\llama-hub\\model-recommendation.json; the current config is kept if an update fails.",
+  "配置文件保存在 %APPDATA%\\llama-valet\\model-recommendation.json；更新失败时保留当前配置。":
+    "The config is saved at %APPDATA%\\llama-valet\\model-recommendation.json; the current config is kept if an update fails.",
   "从 GitHub 更新": "Update from GitHub",
   "从 Gitee 更新": "Update from Gitee",
   "从 GitHub 获取最新推荐配置": "Fetch the latest recommendation config from GitHub",
@@ -851,9 +851,9 @@ export const EN = {
   "正在读取存储位置…": "Loading storage locations…",
   "点击复制路径": "Click to copy the path",
   "卸载时的清理行为": "Uninstall cleanup behavior",
-  "卸载时会询问是否保留用户数据：选择“保留”只删除程序本体；选择“不保留”会一并删除用户数据目录、日志、WebView2 用户数据，并尝试移除局域网防火墙规则（组 LlamaHerd）。程序安装目录由卸载程序自动删除。": "During uninstall you are asked whether to keep user data: choosing “Keep” only removes the program; choosing “Don't keep” also deletes the user data folder, logs, WebView2 user data, and tries to remove the LAN firewall rule (group LlamaHerd). The install folder is removed by the uninstaller automatically.",
+  "卸载时会询问是否保留用户数据：选择“保留”只删除程序本体；选择“不保留”会一并删除用户数据目录、日志、WebView2 用户数据，并尝试移除局域网防火墙规则（组 LlamaValet）。程序安装目录由卸载程序自动删除。": "During uninstall you are asked whether to keep user data: choosing “Keep” only removes the program; choosing “Don't keep” also deletes the user data folder, logs, WebView2 user data, and tries to remove the LAN firewall rule (group LlamaValet). The install folder is removed by the uninstaller automatically.",
   "如果连接测试通过，则把这个本地代理添加到当前 Agent 的模型配置中，以便我直接从模型列表中选择使用。": "If the connection test passes, add this local proxy to the current Agent's model configuration so I can select and use it directly from the model list.",
-  "感谢您的下载和尝试。": "Thank you for downloading and trying LlamaHerd.",
+  "感谢您的下载和尝试。": "Thank you for downloading and trying LlamaValet.",
   "当前设备暂时无法在本地运行可用模型。": "This device cannot currently run an available local model.",
   "瓶颈原因：": "Bottleneck: ",
   "内存（RAM）": "memory (RAM)",

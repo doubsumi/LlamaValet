@@ -305,7 +305,7 @@ mod tests {
             self
         }
         fn build(self, tag: &str) -> (std::path::PathBuf, std::path::PathBuf) {
-            let dir = std::env::temp_dir().join(format!("llamaherd-gguf-{tag}-{}", uuid::Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("llamavalet-gguf-{tag}-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&dir).unwrap();
             let path = dir.join("m.gguf");
             let mut buf = Vec::new();
@@ -366,7 +366,7 @@ mod tests {
         fallback.expert_count = Some(1);
         assert!(!fallback.is_moe());
 
-        let dir = std::env::temp_dir().join(format!("llamaherd-gguf-bad-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("llamavalet-gguf-bad-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let bad = dir.join("bad.gguf");
         fs::write(&bad, b"NOTGGUF12345678").unwrap();

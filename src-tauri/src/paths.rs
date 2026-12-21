@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 /// Application data directory layout (see design doc §4).
 ///
-/// `%APPDATA%/llama-hub/`
+/// `%APPDATA%/llama-valet/`
 /// ├── config.json
 /// ├── models.json
 /// ├── stats.json
@@ -15,12 +15,12 @@ pub struct AppPaths {
 
 impl AppPaths {
     pub fn new() -> Self {
-        let data_dir = std::env::var_os("LLAMAHERD_DATA_DIR")
+        let data_dir = std::env::var_os("LLAMAVALET_DATA_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| {
                 dirs::config_dir()
                     .unwrap_or_else(|| PathBuf::from("."))
-                    .join("llama-hub")
+                    .join("llama-valet")
             });
         let logs_dir = data_dir.join("logs");
         Self { data_dir, logs_dir }

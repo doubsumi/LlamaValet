@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use llamaherd_lib::{finder, scanner};
+use llamavalet_lib::{finder, scanner};
 
 #[tokio::main]
 async fn main() {

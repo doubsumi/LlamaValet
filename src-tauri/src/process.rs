@@ -449,7 +449,7 @@ pub async fn start_model(
 
     let started_at = now_rfc3339_local();
     let header_line = format!(
-        "==== LlamaHerd 启动 llama-server | {started_at} | model={} | alias={alias} | log={log_display} ====",
+        "==== LlamaValet 启动 llama-server | {started_at} | model={} | alias={alias} | log={log_display} ====",
         model.name
     );
     {
@@ -686,7 +686,7 @@ mod tests {
 
     #[test]
     fn tail_lines_reads_last_lines() {
-        let dir = std::env::temp_dir().join(format!("llamaherd-process-test-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("llamavalet-process-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("t.log");
         fs::write(&path, "l1\nl2\r\nl3\nl4\n").unwrap();

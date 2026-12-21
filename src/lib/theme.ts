@@ -1,6 +1,6 @@
 export type Theme = "light" | "dark";
 
-const STORAGE_KEY = "llamaherd.theme";
+const STORAGE_KEY = "llamavalet.theme";
 
 /** Read the persisted theme (defaults to light — the app's original clean look). */
 export function readTheme(): Theme {

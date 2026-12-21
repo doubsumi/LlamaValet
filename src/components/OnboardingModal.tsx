@@ -216,7 +216,7 @@ export function OnboardingModal({
       open
       onClose={anyBusy ? () => undefined : onClose}
       closeOnBackdrop={false}
-      title={t("欢迎使用 LlamaHerd")}
+      title={t("欢迎使用 LlamaValet")}
       subtitle={t("首次使用引导：两步准备好本地模型环境，全部在本机完成。")}
       icon={<Sparkles className="h-[18px] w-[18px]" />}
       size="md"
@@ -271,7 +271,7 @@ export function OnboardingModal({
           ) : (
             <>
               <p className="text-[12.5px] leading-5 text-slate-600">
-                {t("LlamaHerd 通过 llama.cpp 的")}{" "}<span className="font-mono text-[12px] text-slate-800">llama-server.exe</span>{" "}{t("运行模型，目前还没有检测到它。")}</p>
+                {t("LlamaValet 通过 llama.cpp 的")}{" "}<span className="font-mono text-[12px] text-slate-800">llama-server.exe</span>{" "}{t("运行模型，目前还没有检测到它。")}</p>
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <Button
                   variant="primary"

@@ -3,8 +3,8 @@ import { EN } from "./locales/en";
 
 export type Lang = "zh" | "en";
 
-const STORAGE_KEY = "llamaherd.lang";
-const CHOICE_KEY = "llamaherd.lang.choice";
+const STORAGE_KEY = "llamavalet.lang";
+const CHOICE_KEY = "llamavalet.lang.choice";
 
 /**
  * Translation key = the Simplified-Chinese source string.

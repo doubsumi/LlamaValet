@@ -508,7 +508,7 @@ mod tests {
     struct TempDir(PathBuf);
     impl TempDir {
         fn new(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("llamaherd-{tag}-{}", uuid::Uuid::new_v4()));
+            let dir = std::env::temp_dir().join(format!("llamavalet-{tag}-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&dir).unwrap();
             TempDir(dir)
         }

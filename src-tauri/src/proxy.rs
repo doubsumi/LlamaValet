@@ -505,7 +505,7 @@ async fn dispatch_inner(ctx: ProxyCtx, req: Request) -> Response {
                 return ApiError::new(
                     StatusCode::FORBIDDEN,
                     "lan_access_disabled",
-                    "局域网访问未开启：请在 LlamaHerd 中开启「局域网访问」后重试",
+                    "局域网访问未开启：请在 LlamaValet 中开启「局域网访问」后重试",
                 )
                 .into_response();
             }

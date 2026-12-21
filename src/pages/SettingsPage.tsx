@@ -384,7 +384,7 @@ export function SettingsPage({
     <div>
       <PageHeader
         title={t("设置")}
-        description={t("所有更改在点击「保存更改」后写入 %APPDATA%\llama-hub\config.json。")}
+        description={t("所有更改在点击「保存更改」后写入 %APPDATA%\llama-valet\config.json。")}
         actions={
           <>
             {dirty && <Badge tone="amber">{t("有未保存的更改")}</Badge>}
@@ -689,7 +689,7 @@ export function SettingsPage({
                   <p className="text-[12.5px] leading-5 text-slate-500">{t("正在读取推荐配置信息…")}</p>
                 )}
                 <p className="mt-1 text-[11px] leading-4 text-slate-500">
-                  {t("配置文件保存在 %APPDATA%\\llama-hub\\model-recommendation.json；更新失败时保留当前配置。")}
+                  {t("配置文件保存在 %APPDATA%\\llama-valet\\model-recommendation.json；更新失败时保留当前配置。")}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -724,7 +724,7 @@ export function SettingsPage({
         <Section
           icon={<Network className="h-[18px] w-[18px]" />}
           title={t("代理端口")}
-          desc={t("Agent 客户端连接 LlamaHerd 的入口端口（OpenAI 兼容）。llama-server 本身固定监听 127.0.0.1:8080，不对外暴露。")}
+          desc={t("Agent 客户端连接 LlamaValet 的入口端口（OpenAI 兼容）。llama-server 本身固定监听 127.0.0.1:8080，不对外暴露。")}
         >
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={t("代理端口 (proxy_port)")} error={errors.port}>

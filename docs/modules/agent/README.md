@@ -1,7 +1,7 @@
-# LlamaHerd · Agent 接入与智能配置 API（M6）
+# LlamaValet · Agent 接入与智能配置 API（M6）
 
 本模块定义外部 Agent（Cline / Continue / Cursor / OpenWebUI / Cherry Studio 等）
-如何发现并接入本机 LlamaHerd 的 OpenAI 兼容代理。
+如何发现并接入本机 LlamaValet 的 OpenAI 兼容代理。
 
 ## 1. 端点
 
@@ -39,7 +39,7 @@
 ## 3. 给 Agent 的示例 prompt
 
 ```text
-你可以使用本机 LlamaHerd 提供的本地模型推理服务。
+你可以使用本机 LlamaValet 提供的本地模型推理服务。
 先 GET http://127.0.0.1:18080/api/agent/config，读取 proxy.local_base_url 与 models 数组；
 按任务需要从 models[].id 中选择一个模型（优先 recommended=true / is_active=true）。
 之后以 OpenAI 兼容格式 POST {base_url}/chat/completions（base_url 已含 /v1），
@@ -58,7 +58,7 @@
 
 1. API Provider 选择 **OpenAI Compatible**。
 2. Base URL：`http://127.0.0.1:18080/v1`
-3. API Key：任意非空占位值（例如 `llamaherd`，本地代理不校验）。
+3. API Key：任意非空占位值（例如 `llamavalet`，本地代理不校验）。
 4. Model ID：点击模型列表/自动获取来自 `GET /v1/models`，或直接从
    `GET /api/agent/config` 的 `models[].id` 复制（例如
    `Qwen3.5-DeepSeek-V4-9B-Flash-Q3_K_S`）。
@@ -70,11 +70,11 @@
 
 ```yaml
 models:
-  - name: LlamaHerd
+  - name: LlamaValet
     provider: openai
     model: Qwen3.5-DeepSeek-V4-9B-Flash-Q3_K_S # 替换为 /api/agent/config 中的 models[].id
     apiBase: http://127.0.0.1:18080/v1
-    apiKey: llamaherd
+    apiKey: llamavalet
     roles:
       - chat
       - edit
@@ -84,7 +84,7 @@ models:
 ### Cursor / OpenWebUI / Cherry Studio
 
 - OpenAI Base URL：`http://127.0.0.1:18080/v1`（OpenWebUI 在容器/局域网其他设备上时
-  改为局域网 Base URL，并先在 LlamaHerd 中开启局域网访问）
+  改为局域网 Base URL，并先在 LlamaValet 中开启局域网访问）
 - API Key：任意非空值；Model：从 `/v1/models` 选择或手动填入模型 `id`。
 
 ## 5. 行为约定
@@ -96,6 +96,6 @@ models:
 - 中断模式（`queue_on_switch = false`）：立即停止当前实例并启动目标模型，前端会话卡
   显示 `interrupted`。
 - 冷启动耗时约 10–60 秒（视模型大小），超时返回 `502 model_start_failed`，附带
-  `log_path` 与 `log_tail`；启动失败/超时可在 LlamaHerd 设置页调整默认启动超时。
+  `log_path` 与 `log_tail`；启动失败/超时可在 LlamaValet 设置页调整默认启动超时。
 - `/v1/models` 始终返回全部已登记模型（不要求实例已启动）。
 - llama-server 崩溃后代理返回 `502 upstream_unavailable`；下次请求会自动重启模型。

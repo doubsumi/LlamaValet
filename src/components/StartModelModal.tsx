@@ -205,7 +205,7 @@ export function StartModelModal({
         if (!starting) onClose();
       }}
       title={t("启动模型")}
-      subtitle={t("确认本次启动参数后，LlamaHerd 将停止当前实例（若有）并启动 llama-server 提供推理服务。")}
+      subtitle={t("确认本次启动参数后，LlamaValet 将停止当前实例（若有）并启动 llama-server 提供推理服务。")}
       icon={<Play className="h-[18px] w-[18px]" />}
       size="lg"
       closeOnBackdrop={!starting}

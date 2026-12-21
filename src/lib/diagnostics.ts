@@ -35,7 +35,7 @@ export async function buildErrorReport(ctx: ErrorReportContext): Promise<string>
     // Outside Tauri or permission missing — keep the placeholder.
   }
   const lines: string[] = [
-    "===== LlamaHerd 排错信息 / Troubleshooting report =====",
+    "===== LlamaValet 排错信息 / Troubleshooting report =====",
     `时间 / Time: ${new Date().toISOString()}`,
     `应用版本 / App version: ${version}`,
     `系统 / OS: ${typeof navigator !== "undefined" ? navigator.userAgent : "unknown"}`,

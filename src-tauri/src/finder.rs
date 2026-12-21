@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn collects_from_extra_root() {
-        let tmp = std::env::temp_dir().join(format!("llamaherd-find-{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("llamavalet-find-{}", uuid::Uuid::new_v4()));
         let bin = tmp.join("llama.cpp").join("build").join("bin");
         fs::create_dir_all(&bin).unwrap();
         fs::write(bin.join("llama-server.exe"), b"MZ").unwrap();

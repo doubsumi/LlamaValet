@@ -40,7 +40,7 @@
 5. `/api/agent/config` 的 `proxy.api_key` 字段：
    - 未设置时返回 `null`；
    - 设置后仅对**已通过鉴权**的请求返回脱敏值（如 `"sk-****"` 或 `"<configured>"`），避免泄露密钥。
-6. 生成 Key：`getrandom` 24 字节 → `sk-llamaherd-<hex>`；仅在本地 UI 显示一次，支持「重新生成 / 清除」。
+6. 生成 Key：`getrandom` 24 字节 → `sk-llamavalet-<hex>`；仅在本地 UI 显示一次，支持「重新生成 / 清除」。
 
 ### UI 接入点
 

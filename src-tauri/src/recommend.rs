@@ -1,4 +1,4 @@
-//! Model recommendation system (design: `docs/dev/LlamaHerd模型推荐系统设计文档.md`).
+//! Model recommendation system (design: `docs/dev/LlamaValet模型推荐系统设计文档.md`).
 //!
 //! Pure decision module: hardware info in, one default model + at most one optional model out,
 //! plus a load-time validation / downgrade pass. It never probes hardware itself, downloads
@@ -7,7 +7,7 @@
 //!
 //! The model catalog and the GPU/CPU tier tables live in `config/model-recommendation.json`
 //! (compiled in as the bundled default). A user-triggered update fetches the same JSON from
-//! GitHub / Gitee and caches it under `%APPDATA%/llama-hub/model-recommendation.json`; nothing
+//! GitHub / Gitee and caches it under `%APPDATA%/llama-valet/model-recommendation.json`; nothing
 //! touches the network unless the update command is explicitly invoked.
 
 use std::collections::HashSet;
@@ -25,11 +25,11 @@ use crate::util::atomic_write;
 pub const BUNDLED_CONFIG_JSON: &str = include_str!("../../config/model-recommendation.json");
 
 /// Default raw GitHub source for the mapping table (override with
-/// `LLAMAHERD_RECOMMENDATION_GITHUB_URL`).
+/// `LLAMAVALET_RECOMMENDATION_GITHUB_URL`).
 const DEFAULT_GITHUB_URL: &str =
-    "https://raw.githubusercontent.com/doubsumi/LlamaHerd/main/config/model-recommendation.json";
+    "https://raw.githubusercontent.com/doubsumi/LlamaValet/main/config/model-recommendation.json";
 /// Optional Gitee mirror source. Empty by default (no public Gitee mirror is configured);
-/// set `LLAMAHERD_RECOMMENDATION_GITEE_URL` to enable the Gitee update button.
+/// set `LLAMAVALET_RECOMMENDATION_GITEE_URL` to enable the Gitee update button.
 const DEFAULT_GITEE_URL: &str = "";
 
 /// Decimal GB (1e9 bytes) — aligns marketing capacities (8/12/16/32GB) and model sizes.
@@ -241,11 +241,11 @@ fn source_url_from_env(env_key: &str, fallback: &str) -> String {
 }
 
 fn github_source_url() -> String {
-    source_url_from_env("LLAMAHERD_RECOMMENDATION_GITHUB_URL", DEFAULT_GITHUB_URL)
+    source_url_from_env("LLAMAVALET_RECOMMENDATION_GITHUB_URL", DEFAULT_GITHUB_URL)
 }
 
 fn gitee_source_url() -> String {
-    source_url_from_env("LLAMAHERD_RECOMMENDATION_GITEE_URL", DEFAULT_GITEE_URL)
+    source_url_from_env("LLAMAVALET_RECOMMENDATION_GITEE_URL", DEFAULT_GITEE_URL)
 }
 
 /// Ordered update sources for the mapping table: preferred source first, skipping
@@ -857,7 +857,7 @@ async fn fetch_text(url: &str) -> Result<String, String> {
         "--retry",
         "1",
         "-A",
-        "LlamaHerd",
+        "LlamaValet",
         "--",
         url,
     ]);
@@ -1237,7 +1237,7 @@ mod tests {
 
     #[test]
     fn invalid_local_cache_falls_back_to_bundled() {
-        let tmp = std::env::temp_dir().join(format!("llamaherd-rec-{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("llamavalet-rec-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&tmp).unwrap();
         let path = tmp.join("model-recommendation.json");
         fs::write(&path, "{ not json }").unwrap();

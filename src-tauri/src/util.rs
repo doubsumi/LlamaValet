@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn atomic_write_replaces_existing() {
-        let dir = std::env::temp_dir().join(format!("llamaherd-util-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!("llamavalet-util-{}", uuid::Uuid::new_v4()));
         let file = dir.join("nested").join("x.json");
         atomic_write(&file, b"one").unwrap();
         atomic_write(&file, b"two").unwrap();

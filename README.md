@@ -1,8 +1,27 @@
-# LlamaHerd
+<p align="center">
+  <!-- Logo：选定最终 logo 后替换 docs/assets/logo.svg 即可，无需改动本行 -->
+  <img src="docs/assets/logo.svg" alt="LlamaValet logo" width="112" height="112" />
+</p>
 
-**本地大模型，一键开跑。**
+<h1 align="center">LlamaValet</h1>
 
-LlamaHerd 是一款面向 Windows 的本地大模型管理与推理路由工具：自动检测你的硬件，推荐合适的 GGUF 模型，用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 在本机运行，并通过兼容 OpenAI 的本地代理把模型接入任意 AI 客户端与 Agent。
+<p align="center"><strong>本地大模型，一键开跑。</strong></p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-C8A464?style=flat-square&labelColor=0E1A2B" /></a>
+  <img alt="Platform: Windows 10 / 11 x64" src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0E1A2B?style=flat-square" />
+  <img alt="Built with Tauri 2" src="https://img.shields.io/badge/Tauri-2-C8A464?style=flat-square&labelColor=0E1A2B" />
+  <a href="https://github.com/doubsumi/LlamaValet/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/doubsumi/LlamaValet?style=flat-square&label=release&labelColor=0E1A2B&color=C8A464" /></a>
+</p>
+
+<p align="center">
+  <!-- 截图占位：选定 logo 后，把 docs/assets/screenshot-placeholder.svg 换成实际截图并更新本行 src -->
+  <img src="docs/assets/screenshot-placeholder.svg" alt="LlamaValet 默认页面（含新手引导窗口）截图占位" width="880" />
+</p>
+
+---
+
+LlamaValet 是一款面向 Windows 的本地大模型管理与推理路由工具：自动检测你的硬件，推荐合适的 GGUF 模型，用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 在本机运行，并通过兼容 OpenAI 的本地代理把模型接入任意 AI 客户端与 Agent。
 
 > 干净、绿色、克制、简洁优雅：所有数据留在本机，应用启动不联网，只有你主动点击下载或更新时才会访问网络。
 
@@ -16,7 +35,7 @@ LlamaHerd 是一款面向 Windows 的本地大模型管理与推理路由工具�
 - **实时监控**：Dashboard 展示活跃实例、生成速度、上下文进度、token 统计与 CPU / 内存 / GPU 占用；会话页提供逐请求指标与原始指标数据。
 - **局域网访问（可选）**：开启后将代理监听到局域网地址，自动管理 Windows 防火墙规则（需一次 UAC 授权），默认仅监听 `127.0.0.1`。
 - **个性化**：中英文界面（首次启动跟随系统语言）、明暗主题、自定义背景图与透明度调节。
-- **卸载可还原**：卸载时可以选择保留或删除用户数据；选择删除会一并清理 `%APPDATA%\llama-hub`、WebView2 用户数据与防火墙规则。
+- **卸载可还原**：卸载时可以选择保留或删除用户数据；选择删除会一并清理 `%APPDATA%\llama-valet`、WebView2 用户数据与防火墙规则。
 
 ## 系统要求
 
@@ -29,14 +48,14 @@ LlamaHerd 是一款面向 Windows 的本地大模型管理与推理路由工具�
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/doubsumi/LlamaHerd/releases) 下载最新版本：
+前往 [Releases](https://github.com/doubsumi/LlamaValet/releases) 下载最新版本：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
-| 安装版 | `LlamaHerd_<版本>_x64-setup.exe` | 按向导安装，生成开始菜单 / 桌面快捷方式，可在系统设置中卸载 |
-| 绿色解压版 | `LlamaHerd_<版本>_x64-portable.zip` | 解压到任意目录，双击 `LlamaHerd.exe` 即可运行 |
+| 安装版 | `LlamaValet_<版本>_x64-setup.exe` | 按向导安装，生成开始菜单 / 桌面快捷方式，可在系统设置中卸载 |
+| 绿色解压版 | `LlamaValet_<版本>_x64-portable.zip` | 解压到任意目录，双击 `LlamaValet.exe` 即可运行 |
 
-应用数据保存在 `%APPDATA%\llama-hub\`，与安装方式无关。
+应用数据保存在 `%APPDATA%\llama-valet\`，与安装方式无关。
 
 ## 快速开始
 
@@ -48,7 +67,7 @@ LlamaHerd 是一款面向 Windows 的本地大模型管理与推理路由工具�
 
 ## 数据与隐私
 
-应用运行所需的数据全部保存在本机 `%APPDATA%\llama-hub\`：
+应用运行所需的数据全部保存在本机 `%APPDATA%\llama-valet\`：
 
 | 文件 / 目录 | 内容 |
 | --- | --- |
@@ -94,6 +113,7 @@ pnpm tauri dev        # 开发模式运行桌面应用
 pnpm build            # 前端类型检查与构建
 cd src-tauri; cargo test   # Rust 单元测试
 pnpm tauri build      # 构建安装包
+pnpm icons            # 由 docs/assets/logo.svg 重新生成应用图标
 ```
 
 ## 许可证

@@ -77,7 +77,7 @@ fn lock_mutex<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl AppState {
-    /// Load config/models/stats from `%APPDATA%/llama-hub`, creating default files on first run.
+    /// Load config/models/stats from `%APPDATA%/llama-valet`, creating default files on first run.
     pub fn load(paths: AppPaths) -> Self {
         if let Err(err) = paths.ensure_dirs() {
             log::error!("无法创建数据目录 {}: {err}", paths.data_dir.display());

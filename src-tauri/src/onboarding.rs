@@ -419,7 +419,7 @@ mod tests {
 
     #[test]
     fn quick_find_respects_depth_size_and_pruning() {
-        let tmp = std::env::temp_dir().join(format!("llamaherd-onboarding-{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("llamavalet-onboarding-{}", uuid::Uuid::new_v4()));
         let root = tmp.join("root");
         // Too small → ignored.
         write_sparse(&root.join("tiny.gguf"), 1024);
@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn quick_find_accepts_direct_file_roots_and_ignores_missing() {
-        let tmp = std::env::temp_dir().join(format!("llamaherd-onboarding-{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("llamavalet-onboarding-{}", uuid::Uuid::new_v4()));
         let file = tmp.join("direct.GGUF");
         write_sparse(&file, 2 * 1024 * 1024);
         let missing = tmp.join("does-not-exist");

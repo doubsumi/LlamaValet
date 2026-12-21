@@ -1,5 +1,6 @@
 import { Boxes, LayoutDashboard, MessagesSquare, Moon, Settings, SlidersHorizontal, Sun, type LucideIcon } from "lucide-react";
 import { cx } from "./ui";
+import { BrandMark } from "./BrandMark";
 import type { Theme } from "../lib/theme";
 import { useI18n, type TranslationKey } from "../lib/i18n";
 
@@ -41,11 +42,9 @@ export function Sidebar({
     <aside className="chrome-surface flex h-full w-[232px] shrink-0 flex-col">
       {/* Brand */}
       <div className="flex items-center gap-3 px-5 pb-5 pt-6">
-        <div className="flex h-9 w-9 items-center justify-center rounded-[10px] bg-gradient-to-br from-indigo-500 to-violet-600 text-[13px] font-extrabold tracking-tight text-white shadow-lg shadow-indigo-950/50">
-          LH
-        </div>
+        <BrandMark className="h-9 w-9 shrink-0 drop-shadow-[0_6px_14px_rgba(0,0,0,0.35)]" />
         <div className="leading-tight">
-          <div className="chrome-ink text-[15px] font-semibold tracking-tight">LlamaHerd</div>
+          <div className="chrome-ink text-[15px] font-semibold tracking-tight">LlamaValet</div>
           <div className="chrome-muted mt-0.5 text-[11px]">{t("本地模型 · 智能路由")}</div>
         </div>
       </div>

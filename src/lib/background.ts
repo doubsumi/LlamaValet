@@ -4,9 +4,9 @@
 import { api } from "./api";
 import { t } from "./i18n";
 
-const PATH_KEY = "llamaherd.bg.image";
-const OPACITY_KEY = "llamaherd.bg.opacity";
-const ENABLED_KEY = "llamaherd.bg.enabled";
+const PATH_KEY = "llamavalet.bg.image";
+const OPACITY_KEY = "llamavalet.bg.opacity";
+const ENABLED_KEY = "llamavalet.bg.enabled";
 
 export interface BackgroundSettings {
   /** data URL of the chosen image, or null when no background is set. */

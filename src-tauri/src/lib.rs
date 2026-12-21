@@ -41,7 +41,7 @@ pub fn run() {
         })
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_title("LlamaHerd");
+                let _ = window.set_title("LlamaValet");
             }
             // Start the OpenAI-compatible routing proxy on the configured proxy port.
             let shared = app.state::<SharedState>().inner().clone();

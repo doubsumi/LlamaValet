@@ -1,18 +1,18 @@
 [package]
-name = "llamaherd"
+name = "llamavalet"
 version = "0.1.2"
 edition = "2021"
-description = "LlamaHerd - local GGUF model manager with an OpenAI-compatible routing proxy"
-authors = ["LlamaHerd"]
+description = "LlamaValet - local GGUF model manager with an OpenAI-compatible routing proxy"
+authors = ["LlamaValet"]
 license = "Apache-2.0"
 publish = false
-default-run = "llamaherd"
+default-run = "llamavalet"
 
 [lib]
-name = "llamaherd_lib"
+name = "llamavalet_lib"
 
 [[bin]]
-name = "llamaherd"
+name = "llamavalet"
 path = "src/main.rs"
 
 [build-dependencies]

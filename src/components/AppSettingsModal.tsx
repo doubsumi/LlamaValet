@@ -8,6 +8,7 @@ import { fileToDataUrl, type BackgroundSettings } from "../lib/background";
 import { api, errText, type StorageLocations } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { useI18n, type Lang, type TranslationKey } from "../lib/i18n";
+import { BrandMark } from "./BrandMark";
 
 const ABOUT_URL = "https://notos.space";
 const AUTHOR = "南黎之风";
@@ -368,7 +369,7 @@ export function AppSettingsModal({
                 <div className="mt-4 rounded-xl border border-amber-200/70 bg-amber-50/50 px-4 py-3 text-[12px] leading-5 text-amber-800">
                   <div className="font-medium">{t("卸载时的清理行为")}</div>
                   <p className="mt-1">
-                    {t("卸载时会询问是否保留用户数据：选择“保留”只删除程序本体；选择“不保留”会一并删除用户数据目录、日志、WebView2 用户数据，并尝试移除局域网防火墙规则（组 LlamaHerd）。程序安装目录由卸载程序自动删除。")}
+                    {t("卸载时会询问是否保留用户数据：选择“保留”只删除程序本体；选择“不保留”会一并删除用户数据目录、日志、WebView2 用户数据，并尝试移除局域网防火墙规则（组 LlamaValet）。程序安装目录由卸载程序自动删除。")}
                   </p>
                 </div>
               </section>
@@ -377,12 +378,10 @@ export function AppSettingsModal({
             {tab === "about" && (
               <section>
                 <div className="flex items-center gap-3.5 rounded-xl border border-slate-200 bg-gradient-to-br from-indigo-50/60 to-violet-50/40 px-4 py-4">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-[14px] font-extrabold text-white shadow-lg shadow-indigo-950/20">
-                    LH
-                  </div>
+                  <BrandMark className="h-12 w-12 shrink-0 shadow-lg shadow-slate-900/15" />
                   <div className="min-w-0 flex-1">
-                    <div className="text-[16px] font-semibold tracking-tight text-slate-900">LlamaHerd</div>
-                    <div className="mt-0.5 text-[12px] text-slate-500">{t("LlamaHerd — 本地大模型管理台")}</div>
+                    <div className="text-[16px] font-semibold tracking-tight text-slate-900">LlamaValet</div>
+                    <div className="mt-0.5 text-[12px] text-slate-500">{t("LlamaValet — 本地大模型管理台")}</div>
                     <div className="mt-0.5 text-[11.5px] text-slate-400">{t("干净、绿色、克制、简洁优雅。")}</div>
                   </div>
                 </div>
