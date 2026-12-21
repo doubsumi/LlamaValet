@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshot-placeholder.svg" alt="LlamaValet 界面示意（默认页面含新手引导窗口）" width="880" />
+  <img src="docs/assets/screenshot.png" alt="LlamaValet 默认页面与新手引导窗口" width="880" />
 </p>
 
 ---
