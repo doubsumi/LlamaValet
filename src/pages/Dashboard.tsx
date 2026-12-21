@@ -625,7 +625,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
         open={lan.confirmOpen}
         pending={lan.pending}
         port={proxy?.configured_port ?? 18080}
-        ruleName={lan.status?.firewall_rule_name ?? "LlamaHub-Proxy"}
+        ruleName={lan.status?.firewall_rule_name ?? "LlamaValet-Proxy"}
         onCancel={lan.cancelConfirm}
         onConfirm={lan.confirmEnable}
       />

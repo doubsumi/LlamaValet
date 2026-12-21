@@ -790,14 +790,14 @@ mod tests {
     #[test]
     fn protocol_commands_validate_inputs() {
         assert_eq!(
-            apply_command("LlamaHub-Proxy", 18080, None).unwrap(),
-            "APPLY|LlamaHub-Proxy|18080|"
+            apply_command("LlamaValet-Proxy", 18080, None).unwrap(),
+            "APPLY|LlamaValet-Proxy|18080|"
         );
         assert_eq!(
             apply_command("New Rule", 18081, Some("Old Rule")).unwrap(),
             "APPLY|New Rule|18081|Old Rule"
         );
-        assert_eq!(remove_command("LlamaHub-Proxy").unwrap(), "REMOVE|LlamaHub-Proxy");
+        assert_eq!(remove_command("LlamaValet-Proxy").unwrap(), "REMOVE|LlamaValet-Proxy");
 
         assert!(apply_command("", 18080, None).is_err());
         assert!(apply_command("Bad'Name", 18080, None).is_err());

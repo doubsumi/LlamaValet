@@ -13,7 +13,7 @@ fn default_proxy_port() -> u16 {
     18080
 }
 fn default_firewall_rule_name() -> String {
-    "LlamaHub-Proxy".to_string()
+    "LlamaValet-Proxy".to_string()
 }
 fn default_start_timeout_sec() -> u64 {
     120
@@ -162,7 +162,7 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.proxy_port, 18080);
         assert!(!c.lan_access_enabled);
-        assert_eq!(c.firewall_rule_name, "LlamaHub-Proxy");
+        assert_eq!(c.firewall_rule_name, "LlamaValet-Proxy");
         assert_eq!(c.default_start_timeout_sec, 120);
         assert_eq!(c.default_ctx_size, 4096);
         assert_eq!(c.default_n_predict, -1);
@@ -203,10 +203,10 @@ mod tests {
         assert_eq!(c.clone().normalized().unwrap().firewall_rule_name, "My Rule-2");
 
         c.firewall_rule_name = "Bad'; Remove-Item x".into();
-        assert_eq!(c.clone().normalized().unwrap().firewall_rule_name, "LlamaHub-Proxy");
+        assert_eq!(c.clone().normalized().unwrap().firewall_rule_name, "LlamaValet-Proxy");
 
         c.firewall_rule_name = "   ".into();
-        assert_eq!(c.normalized().unwrap().firewall_rule_name, "LlamaHub-Proxy");
+        assert_eq!(c.normalized().unwrap().firewall_rule_name, "LlamaValet-Proxy");
     }
 
     #[test]

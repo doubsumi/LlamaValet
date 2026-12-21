@@ -1,6 +1,6 @@
 {
   "name": "llamavalet",
-  "version": "0.1.2",
+  "version": "0.1.1",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
-    "icons": "tauri icon docs/assets/logo.svg"
+    "icons": "tauri icon docs/assets/logo.png"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.8",

@@ -1,6 +1,6 @@
 [package]
 name = "llamavalet"
-version = "0.1.2"
+version = "0.1.1"
 edition = "2021"
 description = "LlamaValet - local GGUF model manager with an OpenAI-compatible routing proxy"
 authors = ["LlamaValet"]
