@@ -261,10 +261,7 @@ export function AppSettingsModal({
                     />
                   </div>
 
-                  <div
-                    className="relative mt-4 h-[148px] overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
-                    data-tooltip={background.image ? undefined : t("尚未选择背景图片")}
-                  >
+                  <div className="relative mt-4 h-[148px] overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
                     {background.image ? (
                       <>
                         <div
@@ -277,9 +274,23 @@ export function AppSettingsModal({
                         </div>
                       </>
                     ) : (
-                      <div className="flex h-full items-center justify-center text-[12px] text-slate-400">
-                        {t("尚未选择背景图片")}
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void chooseImage()}
+                        disabled={picking}
+                        data-tooltip={t("点击选择背景图片")}
+                        className="group flex h-full w-full flex-col items-center justify-center gap-1.5 text-slate-400 transition hover:bg-slate-200/60 hover:text-slate-600 active:scale-[0.99] disabled:cursor-wait disabled:opacity-70"
+                      >
+                        {picking ? (
+                          <Loader2 className="h-5 w-5 animate-spin" />
+                        ) : (
+                          <ImageIcon className="h-5 w-5 transition group-hover:scale-110" />
+                        )}
+                        <span className="text-[12px] font-medium">{t("尚未选择背景图片")}</span>
+                        <span className="text-[11px] text-slate-400 group-hover:text-slate-500">
+                          {t("点击选择背景图片")}
+                        </span>
+                      </button>
                     )}
                   </div>
 

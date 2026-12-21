@@ -70,6 +70,7 @@ export const EN = {
   "背景设置失败": "Background setup failed",
   "已恢复默认背景": "Default background restored",
   "尚未选择背景图片": "No background image selected",
+  "点击选择背景图片": "Click to choose a background image",
   "支持的格式：PNG / JPG / WEBP / GIF。请选择尺寸适中的图片。":
     "Supported formats: PNG / JPG / WEBP / GIF. Pick a reasonably sized image.",
   "图片仅在本机显示，不会被上传。": "The image is shown locally only and never uploaded.",

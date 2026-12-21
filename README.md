@@ -7,6 +7,10 @@
 <p align="center"><strong>本地大模型，一键开跑。</strong></p>
 
 <p align="center">
+  <a href="README.en.md">English</a> · <strong>简体中文</strong>
+</p>
+
+<p align="center">
   <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-111111?style=flat-square&labelColor=000000" /></a>
   <img alt="Platform: Windows 10 / 11 x64" src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-111111?style=flat-square&labelColor=000000" />
   <img alt="Built with Tauri 2" src="https://img.shields.io/badge/Tauri-2-111111?style=flat-square&labelColor=000000" />
@@ -14,7 +18,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/screenshot.png" alt="LlamaValet 默认页面与新手引导窗口" width="880" />
+  <img src="docs/assets/Guide_screenshot_zh.png" alt="LlamaValet 新手引导窗口（中文界面）" width="880" />
 </p>
 
 ---
@@ -22,8 +26,6 @@
 LlamaValet 是一款面向 Windows 的本地大模型管理与推理路由工具：自动检测你的硬件，推荐合适的 GGUF 模型，用 [llama.cpp](https://github.com/ggml-org/llama.cpp) 的 `llama-server` 在本机运行，并通过兼容 OpenAI 的本地代理把模型接入任意 AI 客户端与 Agent。
 
 > 干净、绿色、克制、简洁优雅：所有数据留在本机，应用启动不联网，只有你主动点击下载或更新时才会访问网络。
-
-完整改动记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 特性
 
@@ -49,12 +51,12 @@ LlamaValet 是一款面向 Windows 的本地大模型管理与推理路由工具
 
 ## 下载与安装
 
-前往 [Releases](https://github.com/doubsumi/LlamaValet/releases) 下载最新版本（当前 [v0.1.1](docs/release-notes/v0.1.1.md)）：
+前往 [Releases](https://github.com/doubsumi/LlamaValet/releases) 下载最新版本（当前 v0.1.1）：
 
 | 版本 | 文件 | 说明 |
 | --- | --- | --- |
 | 安装版 | `LlamaValet_0.1.1_x64-setup.exe` | 按向导安装，生成开始菜单 / 桌面快捷方式，可在系统设置中卸载 |
-| 绿色解压版 | `LlamaValet_0.1.1_x64-portable.zip` | 解压到任意目录，双击 `LlamaValet.exe` 即可运行 |
+| 绿色解压版 | `LlamaValet_0.1.1_x64-portable.zip` | 解压到任意目录，双击 `LlamaValet.exe` 即可运行（请保持 `WebView2Loader.dll` 与 exe 同目录） |
 
 应用数据保存在 `%APPDATA%\llama-valet\`，与安装方式无关。
 
@@ -62,7 +64,7 @@ LlamaValet 是一款面向 Windows 的本地大模型管理与推理路由工具
 
 1. **准备推理引擎**：首次启动会打开新手引导。点击「下载 llama-server」会自动打开适配当前系统与界面语言的下载直链；解压后点击「自动查找」，或手动选择解压出的 `llama-server.exe`。
 2. **准备模型**：按你的硬件推荐一个 GGUF 模型，点击「下载推荐 GGUF」；下载完成后点「选择 GGUF 文件…」，或把文件放进任意目录后点「选择模型目录…」自动扫描登记。
-3. **开始使用**：回到 Dashboard 启动模型。代理就绪后，可一键复制「Agent 引导 Prompt」发给 Cline / Cursor / Continue 等客户端，或查看 [`docs/modules/agent/README.md`](docs/modules/agent/README.md) 手动配置。
+3. **开始使用**：回到 Dashboard 启动模型。代理就绪后，可一键复制「Agent 引导 Prompt」发给 Cline / Cursor / Continue 等客户端，接线细节都写在 Prompt 里。
 
 本地代理默认地址：`http://127.0.0.1:18080/v1`（可在设置中修改）。
 
@@ -115,7 +117,7 @@ pnpm tauri dev        # 开发模式运行桌面应用
 pnpm build            # 前端类型检查与构建
 cd src-tauri; cargo test   # Rust 单元测试
 pnpm tauri build      # 构建安装包
-pnpm icons            # 由 docs/assets/logo.png 重新生成应用图标
+pnpm icons            # 由 docs/assets/icon.png 重新生成应用图标
 ```
 
 ## 许可证

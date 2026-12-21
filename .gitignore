@@ -13,5 +13,11 @@ src-tauri/gen/
 *.tmp
 Thumbs.db
 
-# Local-only developer docs (not published)
+# Local-only docs, notes and logs (not published)
+CHANGELOG.md
 docs/dev/
+docs/GUI设计原则.md
+docs/llama-cpp-compat.md
+docs/modules/
+docs/screenshots/
+*.miora
