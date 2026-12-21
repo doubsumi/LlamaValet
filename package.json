@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "tauri": "tauri",
-    "icons": "tauri icon docs/assets/icon.png"
+    "icons": "tauri icon docs/assets/icon.png && node -e \"require('fs').utimesSync('src-tauri/tauri.conf.json',new Date(),new Date())\""
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.8",
