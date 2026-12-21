@@ -1,14 +1,13 @@
 import { useId } from "react";
 
 /**
- * LlamaValet brand mark: an ivory bow tie with a gold knot on an ink squircle.
+ * LlamaValet brand mark: a black squircle holding a white shirt-collar V (two
+ * soft-curved lapels with sharp tips) and a small alpaca cameo brooch pinned on
+ * its lower-right lapel. Pure black and white.
  * Single source of truth for the in-app symbol (docs/assets/logo.svg mirrors it).
  */
 export function BrandMark({ className }: { className?: string }) {
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const bgId = `lv-bg-${uid}`;
-  const wingId = `lv-wing-${uid}`;
-  const goldId = `lv-gold-${uid}`;
+  const clipId = `lv-pin-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <svg
       viewBox="0 0 512 512"
@@ -19,48 +18,42 @@ export function BrandMark({ className }: { className?: string }) {
       focusable="false"
     >
       <defs>
-        <linearGradient id={bgId} x1="60" y1="32" x2="452" y2="480" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#162A45" />
-          <stop offset="1" stopColor="#091220" />
-        </linearGradient>
-        <linearGradient id={wingId} x1="100" y1="150" x2="420" y2="370" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#FCF9F2" />
-          <stop offset="1" stopColor="#E8DDC9" />
-        </linearGradient>
-        <linearGradient id={goldId} x1="222" y1="196" x2="292" y2="316" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#E4C88D" />
-          <stop offset="1" stopColor="#AC874F" />
-        </linearGradient>
+        <clipPath id={clipId}>
+          <circle cx="0" cy="0" r="58" />
+        </clipPath>
       </defs>
-      <rect width="512" height="512" rx="116" fill={`url(#${bgId})`} />
-      <rect
-        x="5"
-        y="5"
-        width="502"
-        height="502"
-        rx="112"
-        stroke="#E4C88D"
-        strokeOpacity="0.18"
-        strokeWidth="3"
+      <rect width="512" height="512" rx="116" fill="#000000" />
+      <path
+        d="M84 112C118 146 154 170 192 180C192 186 194 198 196 214C196 320 222 400 256 452C192 364 128 232 84 112Z"
+        fill="#FFFFFF"
       />
       <path
-        d="M230 226C190 196 142 170 86 150C100 206 106 294 94 366C146 350 194 320 230 288V226Z"
-        fill={`url(#${wingId})`}
+        d="M428 112C394 146 358 170 322 180C322 186 320 198 318 214C318 320 292 400 256 452C320 364 384 232 428 112Z"
+        fill="#FFFFFF"
       />
-      <path
-        d="M282 226C322 196 370 170 426 150C412 206 406 294 418 366C366 350 318 320 282 288V226Z"
-        fill={`url(#${wingId})`}
-      />
-      <path
-        d="M256 196L289 228L287 284L256 316L225 284L223 228L256 196Z"
-        fill={`url(#${goldId})`}
-      />
-      <path
-        d="M256 214L274 232L273 280L256 298L238 280L237 232L256 214Z"
-        fill="#0B1524"
-        fillOpacity="0.20"
-      />
-      <path d="M256 196L289 228L287 284L256 316V196Z" fill="#FFFFFF" fillOpacity="0.08" />
+      <g transform="translate(320 332)">
+        <circle r="66" fill="#000000" stroke="#FFFFFF" strokeWidth="8" />
+        <g clipPath={`url(#${clipId})`}>
+          <g transform="scale(0.9) translate(0 2)">
+            <path
+              d="M-36 64C-36 34-28 6-12-22C-18-34-16-46-10-58C-2-46 0-32 0-22C4-34 8-46 14-56C20-42 18-28 12-20C24-22 34-18 42-8C50 0 54 10 50 18C46 26 36 28 28 24C22 26 20 30 22 38C24 46 22 56 20 64Z"
+              fill="#FFFFFF"
+            />
+            <path
+              d="M27 4C31 9 37 9 41 3"
+              stroke="#000000"
+              strokeWidth="4.6"
+              strokeLinecap="round"
+            />
+            <path
+              d="M42 16C45 20 49 19 52 14"
+              stroke="#000000"
+              strokeWidth="4"
+              strokeLinecap="round"
+            />
+          </g>
+        </g>
+      </g>
     </svg>
   );
 }

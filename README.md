@@ -8,10 +8,10 @@
 <p align="center"><strong>本地大模型，一键开跑。</strong></p>
 
 <p align="center">
-  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-C8A464?style=flat-square&labelColor=0E1A2B" /></a>
-  <img alt="Platform: Windows 10 / 11 x64" src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-0E1A2B?style=flat-square" />
-  <img alt="Built with Tauri 2" src="https://img.shields.io/badge/Tauri-2-C8A464?style=flat-square&labelColor=0E1A2B" />
-  <a href="https://github.com/doubsumi/LlamaValet/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/doubsumi/LlamaValet?style=flat-square&label=release&labelColor=0E1A2B&color=C8A464" /></a>
+  <a href="LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/License-Apache%202.0-111111?style=flat-square&labelColor=000000" /></a>
+  <img alt="Platform: Windows 10 / 11 x64" src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20x64-111111?style=flat-square&labelColor=000000" />
+  <img alt="Built with Tauri 2" src="https://img.shields.io/badge/Tauri-2-111111?style=flat-square&labelColor=000000" />
+  <a href="https://github.com/doubsumi/LlamaValet/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/doubsumi/LlamaValet?style=flat-square&label=release&labelColor=000000&color=111111" /></a>
 </p>
 
 <p align="center">
