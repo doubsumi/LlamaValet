@@ -57,9 +57,9 @@ const STATE_META: Record<ActiveInstance["state"], { label: string; tone: "emeral
 const heroPrimaryBtn =
   "inline-flex h-8 items-center gap-1.5 rounded-lg bg-white px-3 text-[12.5px] font-medium shadow-md shadow-slate-950/30 transition active:scale-[0.98] disabled:opacity-60";
 const heroGhostBtn =
-  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-[12.5px] font-medium text-indigo-50 backdrop-blur transition hover:bg-white/[0.12] active:scale-[0.98]";
+  "inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-3 text-[12.5px] font-medium text-neutral-100 backdrop-blur transition hover:bg-white/[0.12] active:scale-[0.98]";
 const heroTextBtn =
-  "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-indigo-200 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.98]";
+  "inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-[12.5px] font-medium text-neutral-200 transition hover:bg-white/[0.08] hover:text-white active:scale-[0.98]";
 // LAN access enabled state: separate class list so Tailwind does not merge conflicting
 // bg-*/text-* utilities with `heroGhostBtn`.
 const heroLanOnBtn =
@@ -228,13 +228,13 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
 
       {/* Row 1: active instance + global stats + hardware */}
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-        <div className="relative flex flex-col overflow-hidden rounded-2xl bg-gradient-to-br from-slate-900 via-[#1c1a4d] to-[#312e81] p-6 text-white shadow-lg shadow-indigo-950/20 xl:col-span-5">
-          <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-indigo-500/25 blur-3xl" />
-          <div className="pointer-events-none absolute -bottom-32 -right-10 h-64 w-64 rounded-full bg-violet-500/20 blur-3xl" />
+        <div className="relative flex flex-col overflow-hidden rounded-2xl bg-gradient-to-br from-black via-neutral-900 to-neutral-600 p-6 text-white shadow-lg shadow-black/25 xl:col-span-5">
+          <div className="pointer-events-none absolute -right-24 -top-28 h-72 w-72 rounded-full bg-white/10 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-32 -right-10 h-64 w-64 rounded-full bg-white/[0.06] blur-3xl" />
 
           <div className="relative flex items-center justify-between gap-2.5">
             <div className="flex items-center gap-2.5">
-              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-indigo-200/80">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-neutral-300/80">
                 {t("当前活跃模型")}</span>
               {active ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-slate-100 ring-1 ring-inset ring-white/10">
@@ -282,7 +282,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                   {active.model_name}
                 </h2>
                 {active.quantization && (
-                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-violet-100 ring-1 ring-inset ring-white/10">
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[11px] font-medium text-neutral-100 ring-1 ring-inset ring-white/10">
                     {active.quantization}
                   </span>
                 )}
@@ -299,18 +299,18 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                   />
                 </div>
               ) : (
-                <p className="relative mt-1.5 text-[12.5px] leading-5 text-indigo-100/75">
-                  {t("推理服务位于")}{" "}<span className="font-mono text-indigo-100">http://127.0.0.1:{active.port}</span>
-                  <span className="mx-1.5 text-indigo-300/40">·</span>
-                  ctx <span className="font-mono tabular-nums text-indigo-100">{active.ctx_size}</span>
-                  <span className="mx-1.5 text-indigo-300/40">·</span>
-                  ngl <span className="font-mono tabular-nums text-indigo-100">{active.n_gpu_layers < 0 ? "auto" : active.n_gpu_layers}</span>
-                  <span className="mx-1.5 text-indigo-300/40">·</span>
-                  PID <span className="font-mono tabular-nums text-indigo-100">{active.pid}</span>
+                <p className="relative mt-1.5 text-[12.5px] leading-5 text-neutral-200/75">
+                  {t("推理服务位于")}{" "}<span className="font-mono text-neutral-100">http://127.0.0.1:{active.port}</span>
+                  <span className="mx-1.5 text-neutral-400/40">·</span>
+                  ctx <span className="font-mono tabular-nums text-neutral-100">{active.ctx_size}</span>
+                  <span className="mx-1.5 text-neutral-400/40">·</span>
+                  ngl <span className="font-mono tabular-nums text-neutral-100">{active.n_gpu_layers < 0 ? "auto" : active.n_gpu_layers}</span>
+                  <span className="mx-1.5 text-neutral-400/40">·</span>
+                  PID <span className="font-mono tabular-nums text-neutral-100">{active.pid}</span>
                   {active.alias && active.alias !== active.model_name && (
                     <>
-                      <span className="mx-1.5 text-indigo-300/40">·</span>
-                      alias <span className="font-mono text-indigo-100">{active.alias}</span>
+                      <span className="mx-1.5 text-neutral-400/40">·</span>
+                      alias <span className="font-mono text-neutral-100">{active.alias}</span>
                     </>
                   )}
                 </p>
@@ -319,7 +319,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
           ) : (
             <>
               <h2 className="relative mt-2.5 text-[21px] font-semibold tracking-tight text-white/95">{t("暂无活跃实例")}</h2>
-              <p className="relative mt-1.5 text-[12.5px] leading-5 text-indigo-100/70">
+              <p className="relative mt-1.5 text-[12.5px] leading-5 text-neutral-200/70">
                 {t("选择一个已登记的 GGUF 模型启动推理服务。启动后这里会实时显示模型状态、运行时长、 生成速度与 KV Cache 占用。")}</p>
             </>
           )}
@@ -348,7 +348,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                   onClick={() => void api.openLlamaWebui().catch((err) => toast("error", errText(err)))}
                   className={heroGhostBtn}
                 >
-                  <Sparkles className="h-3.5 w-3.5 text-indigo-200" />
+                  <Sparkles className="h-3.5 w-3.5 text-neutral-200" />
                   {t("打开 WebUI")}</button>
                 <button
                   type="button"
@@ -356,7 +356,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                   data-tooltip={active.log_file}
                   className={heroGhostBtn}
                 >
-                  <FolderOpen className="h-3.5 w-3.5 text-indigo-200" />
+                  <FolderOpen className="h-3.5 w-3.5 text-neutral-200" />
                   {t("查看日志")}</button>
                 <button
                   type="button"
@@ -364,7 +364,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                   data-tooltip={t("实时显示 llama-server 最后 200 行日志")}
                   className={heroGhostBtn}
                 >
-                  <Terminal className="h-3.5 w-3.5 text-indigo-200" />
+                  <Terminal className="h-3.5 w-3.5 text-neutral-200" />
                   {t("实时日志")}</button>
               </>
             ) : (
@@ -379,13 +379,13 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                   data-tooltip={t("下拉列出全部模型，选中后使用默认参数立即启动")}
                   className={cx(
                     heroPrimaryBtn,
-                    "text-slate-900 hover:bg-indigo-50 disabled:cursor-not-allowed",
+                    "text-slate-900 hover:bg-neutral-100 disabled:cursor-not-allowed",
                   )}
                 >
                   {startingModelId !== null ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-indigo-600" />
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-neutral-700" />
                   ) : (
-                    <Sparkles className="h-3.5 w-3.5 text-indigo-600" />
+                    <Sparkles className="h-3.5 w-3.5 text-neutral-700" />
                   )}
                   {startingModelId !== null ? t("正在启动…") : active ? t("重新选择模型") : t("选择模型")}
                   {startingModelId === null && (
@@ -393,7 +393,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                   )}
                 </button>
                 <button type="button" onClick={() => onNavigate("sessions")} className={heroGhostBtn}>
-                  <MessageSquareText className="h-3.5 w-3.5 text-indigo-200" />
+                  <MessageSquareText className="h-3.5 w-3.5 text-neutral-200" />
                   {t("查看会话")}</button>
                 {active?.log_file && (
                   <button
@@ -402,7 +402,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                     data-tooltip={active.log_file}
                     className={heroGhostBtn}
                   >
-                    <FolderOpen className="h-3.5 w-3.5 text-indigo-200" />
+                    <FolderOpen className="h-3.5 w-3.5 text-neutral-200" />
                     {t("查看日志")}</button>
                 )}
                 {active?.log_file && (
@@ -412,7 +412,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                     data-tooltip={t("实时显示 llama-server 最后 200 行日志")}
                     className={heroGhostBtn}
                   >
-                    <Terminal className="h-3.5 w-3.5 text-indigo-200" />
+                    <Terminal className="h-3.5 w-3.5 text-neutral-200" />
                     {t("实时日志")}</button>
                 )}
                 {active?.state === "failed" && (
@@ -444,7 +444,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
               ) : lan.enabled ? (
                 <Wifi className="h-3.5 w-3.5 text-emerald-300" />
               ) : (
-                <WifiOff className="h-3.5 w-3.5 text-indigo-200" />
+                <WifiOff className="h-3.5 w-3.5 text-neutral-200" />
               )}
               {lan.pending ? t("处理中…") : lan.enabled ? t("局域网已开启") : t("开启局域网")}
             </button>
@@ -939,7 +939,7 @@ function MetricTile({
 function HeroStat({ icon, label, value }: { icon: ReactNode; label: string; value: string }) {
   return (
     <div className="min-w-0 rounded-xl border border-white/10 bg-white/[0.06] px-3 py-2.5 backdrop-blur">
-      <div className="flex items-center gap-1.5 text-[11px] text-indigo-200/70">
+      <div className="flex items-center gap-1.5 text-[11px] text-neutral-200/70">
         {icon}
         <span>{label}</span>
       </div>
