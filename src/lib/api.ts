@@ -285,6 +285,10 @@ export interface LlamaVariantFile {
   download_url_zh: string;
   download_url_en: string;
   file_name_hint: string;
+  /** Extra mirror URLs for the Chinese UI (speed-probed by the downloader). */
+  mirrors_zh?: string[];
+  /** Extra fallback URLs for the English UI. */
+  mirrors_en?: string[];
 }
 
 export interface LlamaVariant {

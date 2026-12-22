@@ -28,6 +28,8 @@ import {
   savePendingLlamaDownload,
   type PendingLlamaDownload,
 } from "../lib/llamaDownload";
+import { useLlamaDownloadProgress } from "../lib/useLlamaDownloadProgress";
+import { LlamaDownloadProgressBar } from "./LlamaDownloadProgressBar";
 import { useI18n } from "../lib/i18n";
 
 type Busy = null | "detect" | "find" | "server" | "model" | "dir" | "download" | "extract";
@@ -70,6 +72,7 @@ export function OnboardingModal({
   const bundle = llamaBundleFor(status.llama_downloads, platform, lang, status.llama_variant);
   const hardware = status.hardware;
   const anyBusy = busy !== null;
+  const dlProgress = useLlamaDownloadProgress(busy === "download");
 
   const openLink = async (url: string, toastText: string) => {
     try {
@@ -536,6 +539,9 @@ export function OnboardingModal({
                 </div>
               )}
             </>
+          )}
+          {busy === "download" && (
+            <LlamaDownloadProgressBar progress={dlProgress} className="mt-3" />
           )}
         </StepCard>
 

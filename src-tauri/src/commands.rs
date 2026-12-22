@@ -483,16 +483,110 @@ pub fn get_llama_server_backend(
     crate::llama_env::detect_backend(Path::new(trimmed))
 }
 
+/// Progress event payload for `llama-download-progress` (emitted while a user-triggered
+/// llama-server bundle download is running, so the UI can show a real progress bar).
+#[derive(Debug, Clone, Serialize)]
+pub struct LlamaDownloadProgress {
+    pub variant: String,
+    /// `main` (llama.cpp archive) or `dlls` (CUDA runtime DLLs archive).
+    pub role: String,
+    pub file_name: String,
+    pub index: usize,
+    pub total_files: usize,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub speed_bps: f64,
+    pub source: String,
+    /// `probing` | `downloading` | `done` | `error`
+    pub stage: String,
+}
+
+struct LlamaDownloadJob {
+    role: String,
+    file_name: String,
+    index: usize,
+    urls: Vec<String>,
+}
+
+async fn download_server_file(
+    app: AppHandle,
+    variant: String,
+    role: String,
+    file_name: String,
+    index: usize,
+    total_files: usize,
+    urls: Vec<String>,
+    dir: PathBuf,
+) -> Result<LlamaBundleFile, String> {
+    let safe = crate::llama_env::safe_archive_name(&file_name)?;
+    let path = dir.join(&safe);
+    let emit = |stage: &str, downloaded: u64, total: Option<u64>, speed_bps: f64, source: &str| {
+        let payload = LlamaDownloadProgress {
+            variant: variant.clone(),
+            role: role.clone(),
+            file_name: safe.clone(),
+            index,
+            total_files,
+            downloaded,
+            total,
+            speed_bps,
+            source: source.to_string(),
+            stage: stage.to_string(),
+        };
+        let _ = app.emit("llama-download-progress", payload);
+    };
+    emit("probing", 0, None, 0.0, "");
+    let sink: crate::llama_env::ProgressSink = Arc::new({
+        let variant = variant.clone();
+        let role = role.clone();
+        let file_name = safe.clone();
+        let app = app.clone();
+        move |downloaded, total, speed_bps, source| {
+            let payload = LlamaDownloadProgress {
+                variant: variant.clone(),
+                role: role.clone(),
+                file_name: file_name.clone(),
+                index,
+                total_files,
+                downloaded,
+                total,
+                speed_bps,
+                source: source.to_string(),
+                stage: "downloading".to_string(),
+            };
+            let _ = app.emit("llama-download-progress", payload);
+        }
+    });
+    match crate::llama_env::download_file(&urls, &path, &safe, Some(sink)).await {
+        Ok((bytes, source)) => {
+            emit("done", bytes, Some(bytes), 0.0, &source);
+            Ok(LlamaBundleFile {
+                file_name: safe,
+                path: path.to_string_lossy().to_string(),
+                bytes,
+            })
+        }
+        Err(err) => {
+            // Keep the last sample data from the error message; the UI hides the bar on failure.
+            emit("error", 0, None, 0.0, "");
+            Err(err)
+        }
+    }
+}
+
 /// Explicit user action: download the llama-server bundle for the chosen variant directly into
 /// the user's Downloads folder. CUDA variants fetch both the main archive and the CUDA runtime
-/// DLLs archive. No network happens unless this command is invoked.
+/// DLLs archive concurrently. Each file speed-probes its configured mirrors and fails over
+/// automatically (resuming the `.part` file). Progress is emitted as `llama-download-progress`.
+/// No network happens unless this command is invoked.
 #[tauri::command]
 pub async fn download_llama_bundle(
+    app: AppHandle,
     state: State<'_, SharedState>,
     variant: String,
     lang: String,
 ) -> Result<LlamaBundleDownload, String> {
-    let files: Vec<(String, String)> = {
+    let jobs: Vec<LlamaDownloadJob> = {
         let library = state.recommendation_config();
         let windows = &library.config.llama_server.downloads.windows;
         let variants = windows.variants.as_ref().ok_or_else(|| {
@@ -501,33 +595,90 @@ pub async fn download_llama_bundle(
         let variant_cfg = variants
             .get(&variant)
             .ok_or_else(|| format!("未知的 llama-server 下载变体：{variant}"))?;
-        let en = lang.eq_ignore_ascii_case("en");
-        let pick = |file: &crate::recommend::LlamaVariantFile| {
-            let url = if en { file.download_url_en.clone() } else { file.download_url_zh.clone() };
-            (url, file.file_name_hint.clone())
+        let mut jobs = Vec::new();
+        let mut push_job = |role: &str, file: &crate::recommend::LlamaVariantFile| {
+            let urls = crate::recommend::download_candidates(file, &lang);
+            jobs.push(LlamaDownloadJob {
+                role: role.to_string(),
+                file_name: file.file_name_hint.clone(),
+                index: jobs.len(),
+                urls,
+            });
         };
-        let mut files = vec![pick(&variant_cfg.main)];
+        push_job("main", &variant_cfg.main);
         if let Some(dlls) = &variant_cfg.dlls {
-            files.push(pick(dlls));
+            push_job("dlls", dlls);
         }
-        files
+        jobs
     };
     let dir = crate::llama_env::downloads_dir()?;
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|err| format!("无法创建下载目录 {}：{err}", dir.display()))?;
-    let mut downloaded = Vec::new();
-    for (url, name) in files {
-        let safe = crate::llama_env::safe_archive_name(&name)?;
-        let path = dir.join(&safe);
-        let bytes = crate::llama_env::download_file(&url, &path, &safe).await?;
-        downloaded.push(LlamaBundleFile {
-            file_name: safe,
-            path: path.to_string_lossy().to_string(),
-            bytes,
-        });
+    let total_files = jobs.len();
+    let mut downloaded: Vec<LlamaBundleFile> = Vec::new();
+    let mut errors: Vec<String> = Vec::new();
+    if jobs.len() == 2 {
+        let mut iter = jobs.into_iter();
+        let a = iter.next().unwrap();
+        let b = iter.next().unwrap();
+        let (ra, rb) = tokio::join!(
+            download_server_file(
+                app.clone(),
+                variant.clone(),
+                a.role,
+                a.file_name,
+                a.index,
+                total_files,
+                a.urls,
+                dir.clone()
+            ),
+            download_server_file(
+                app.clone(),
+                variant.clone(),
+                b.role,
+                b.file_name,
+                b.index,
+                total_files,
+                b.urls,
+                dir.clone()
+            )
+        );
+        match ra {
+            Ok(file) => downloaded.push(file),
+            Err(err) => errors.push(err),
+        }
+        match rb {
+            Ok(file) => downloaded.push(file),
+            Err(err) => errors.push(err),
+        }
+    } else {
+        for job in jobs {
+            match download_server_file(
+                app.clone(),
+                variant.clone(),
+                job.role,
+                job.file_name,
+                job.index,
+                total_files,
+                job.urls,
+                dir.clone(),
+            )
+            .await
+            {
+                Ok(file) => downloaded.push(file),
+                Err(err) => errors.push(err),
+            }
+        }
     }
-    Ok(LlamaBundleDownload { variant, dir: dir.to_string_lossy().to_string(), files: downloaded })
+    if !errors.is_empty() {
+        return Err(errors.join("；"));
+    }
+    Ok(LlamaBundleDownload {
+        variant,
+        dir: dir.to_string_lossy().to_string(),
+        files: downloaded,
+    })
 }
 
 /// Check which of the recorded archive names already exist in the Downloads folder.

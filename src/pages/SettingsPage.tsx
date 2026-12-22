@@ -30,6 +30,8 @@ import {
   X,
 } from "lucide-react";
 import { PageHeader } from "../components/PageHeader";
+import { LlamaDownloadProgressBar } from "../components/LlamaDownloadProgressBar";
+import { useLlamaDownloadProgress } from "../lib/useLlamaDownloadProgress";
 import { CopyAddressRow } from "../components/CopyAddressRow";
 import { LanAccessConfirmModal, useLanAccess } from "../components/LanAccess";
 import { CopyErrorButton } from "../components/CopyErrorButton";
@@ -134,6 +136,7 @@ export function SettingsPage({
     "auto" | "github" | "gitee" | null
   >(null);
   const [downloadingServer, setDownloadingServer] = useState(false);
+  const dlProgress = useLlamaDownloadProgress(downloadingServer);
 
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -547,6 +550,10 @@ export function SettingsPage({
                 </div>
               </div>
             </div>
+          )}
+
+          {downloadingServer && (
+            <LlamaDownloadProgressBar progress={dlProgress} className="mb-4" />
           )}
 
           {savedServerPath.trim() && backendQuery.data && (

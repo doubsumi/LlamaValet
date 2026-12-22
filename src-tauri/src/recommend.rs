@@ -136,6 +136,30 @@ pub struct LlamaVariantFile {
     pub download_url_zh: String,
     pub download_url_en: String,
     pub file_name_hint: String,
+    /// Extra Chinese-UI mirror URLs tried when the primary link is slow or unreachable.
+    /// The downloader probes every candidate and uses the fastest working one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors_zh: Vec<String>,
+    /// Extra English-UI fallback URLs (e.g. an accessible mirror when GitHub is blocked).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors_en: Vec<String>,
+}
+
+/// Ordered, de-duplicated download candidates for a language: the primary URL first,
+/// followed by its extra mirrors. Mirrors are additionally speed-probed at download time.
+pub fn download_candidates(file: &LlamaVariantFile, lang: &str) -> Vec<String> {
+    let en = lang.eq_ignore_ascii_case("en");
+    let primary = if en { &file.download_url_en } else { &file.download_url_zh };
+    let mirrors = if en { &file.mirrors_en } else { &file.mirrors_zh };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in std::iter::once(primary).chain(mirrors.iter()) {
+        let url = raw.trim();
+        if !url.is_empty() && seen.insert(url.to_string()) {
+            out.push(url.to_string());
+        }
+    }
+    out
 }
 
 /// One llama-server backend variant (for example `cuda13`, `cuda12`, `vulkan`, `cpu`).
@@ -457,6 +481,19 @@ fn validate_variant_file(variant: &str, role: &str, file: &LlamaVariantFile) -> 
         }
         if !trimmed.starts_with("https://") {
             return Err(format!("llama_server windows.variants.{variant}.{role} 的 {lang} 直链必须是 https 地址"));
+        }
+    }
+    for (lang, mirrors) in [("zh", &file.mirrors_zh), ("en", &file.mirrors_en)] {
+        for url in mirrors {
+            let trimmed = url.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !trimmed.starts_with("https://") {
+                return Err(format!(
+                    "llama_server windows.variants.{variant}.{role} 的 {lang} 备用镜像必须是 https 地址"
+                ));
+            }
         }
     }
     if file.file_name_hint.trim().is_empty() {
@@ -1020,7 +1057,7 @@ mod tests {
             assert!(m.download_url_en.starts_with("https://"));
         }
         assert!(c.llama_server.release.starts_with('b'));
-        assert!(c.llama_server.downloads.windows.download_url_zh.starts_with("https://gh-proxy.com/"));
+        assert!(c.llama_server.downloads.windows.download_url_zh.starts_with("https://hk.gh-proxy.com/"));
         assert!(c.llama_server.downloads.windows.download_url_en.starts_with("https://github.com/"));
         let variants = c
             .llama_server
@@ -1037,7 +1074,18 @@ mod tests {
         assert_eq!(cuda13.main.file_name_hint, "llama-b13552-bin-win-cuda-13.5-x64.zip");
         let cuda13_dlls = cuda13.dlls.as_ref().expect("cuda13 must bundle the DLLs archive");
         assert_eq!(cuda13_dlls.file_name_hint, "cudart-llama-bin-win-cuda-13.5-x64.zip");
-        assert!(cuda13_dlls.download_url_zh.starts_with("https://gh-proxy.com/https://github.com/"));
+        assert!(cuda13_dlls.download_url_zh.starts_with("https://hk.gh-proxy.com/https://github.com/"));
+        assert!(cuda13_dlls.mirrors_zh.iter().any(|u| u.starts_with("https://ghproxy.net/https://github.com/")));
+        assert!(cuda13_dlls.mirrors_zh.iter().any(|u| u.starts_with("https://gh-proxy.com/https://github.com/")));
+        let zh_candidates = download_candidates(cuda13_dlls, "zh");
+        assert_eq!(zh_candidates.len(), 4);
+        assert!(zh_candidates[0].starts_with("https://hk.gh-proxy.com/"));
+        assert!(zh_candidates.iter().any(|u| u == &cuda13_dlls.download_url_en));
+        assert!(zh_candidates.iter().any(|u| u.contains("ghproxy.net/")));
+        let en_candidates = download_candidates(cuda13_dlls, "en");
+        assert_eq!(en_candidates[0], cuda13_dlls.download_url_en);
+        assert!(en_candidates.len() >= 2);
+        assert_eq!(zh_candidates, download_candidates(cuda13_dlls, "zh"));
         let cuda12 = &variants["cuda12"];
         assert_eq!(cuda12.main.file_name_hint, "llama-b13552-bin-win-cuda-12.4-x64.zip");
         assert_eq!(
@@ -1047,6 +1095,53 @@ mod tests {
         assert_eq!(variants["vulkan"].main.file_name_hint, "llama-b13552-bin-win-vulkan-x64.zip");
         assert_eq!(variants["cpu"].main.file_name_hint, "llama-b13552-bin-win-cpu-x64.zip");
         assert!(validate_config(c).is_ok());
+    }
+
+    #[test]
+    fn download_candidates_dedupes_and_keeps_primary_first() {
+        let file = LlamaVariantFile {
+            download_url_zh: "https://hk.gh-proxy.com/a.zip".to_string(),
+            download_url_en: "https://github.com/a.zip".to_string(),
+            file_name_hint: "a.zip".to_string(),
+            mirrors_zh: vec![
+                "https://hk.gh-proxy.com/a.zip".to_string(),
+                " https://ghproxy.net/a.zip ".to_string(),
+                "https://gh-proxy.com/a.zip".to_string(),
+            ],
+            mirrors_en: vec!["https://hk.gh-proxy.com/a.zip".to_string()],
+        };
+        assert_eq!(
+            download_candidates(&file, "zh"),
+            vec![
+                "https://hk.gh-proxy.com/a.zip".to_string(),
+                "https://ghproxy.net/a.zip".to_string(),
+                "https://gh-proxy.com/a.zip".to_string(),
+            ]
+        );
+        assert_eq!(
+            download_candidates(&file, "en"),
+            vec![
+                "https://github.com/a.zip".to_string(),
+                "https://hk.gh-proxy.com/a.zip".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn validation_rejects_insecure_mirror() {
+        let mut c = cfg().clone();
+        c.llama_server
+            .downloads
+            .windows
+            .variants
+            .as_mut()
+            .unwrap()
+            .get_mut("cpu")
+            .unwrap()
+            .main
+            .mirrors_zh
+            .push("http://insecure-mirror.example/a.zip".to_string());
+        assert!(validate_config(&c).unwrap_err().contains("备用镜像"));
     }
 
     #[test]

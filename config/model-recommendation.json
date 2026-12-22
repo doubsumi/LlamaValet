@@ -196,50 +196,110 @@
     "releases_page": "https://github.com/ggml-org/llama.cpp/releases",
     "downloads": {
       "windows": {
-        "download_url_zh": "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
+        "download_url_zh": "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
         "download_url_en": "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
         "file_name_hint": "llama-b13552-bin-win-cpu-x64.zip",
         "variants": {
           "cpu": {
             "label": "CPU",
             "main": {
-              "download_url_zh": "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
+              "download_url_zh": "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
               "download_url_en": "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
-              "file_name_hint": "llama-b13552-bin-win-cpu-x64.zip"
+              "file_name_hint": "llama-b13552-bin-win-cpu-x64.zip",
+              "mirrors_zh": [
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip"
+              ],
+              "mirrors_en": [
+                "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cpu-x64.zip"
+              ]
             }
           },
           "vulkan": {
             "label": "Vulkan",
             "main": {
-              "download_url_zh": "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip",
+              "download_url_zh": "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip",
               "download_url_en": "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip",
-              "file_name_hint": "llama-b13552-bin-win-vulkan-x64.zip"
+              "file_name_hint": "llama-b13552-bin-win-vulkan-x64.zip",
+              "mirrors_zh": [
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip"
+              ],
+              "mirrors_en": [
+                "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-vulkan-x64.zip"
+              ]
             }
           },
           "cuda12": {
             "label": "CUDA 12.4",
             "main": {
-              "download_url_zh": "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip",
+              "download_url_zh": "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip",
               "download_url_en": "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip",
-              "file_name_hint": "llama-b13552-bin-win-cuda-12.4-x64.zip"
+              "file_name_hint": "llama-b13552-bin-win-cuda-12.4-x64.zip",
+              "mirrors_zh": [
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip"
+              ],
+              "mirrors_en": [
+                "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-12.4-x64.zip"
+              ]
             },
             "dlls": {
-              "download_url_zh": "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip",
+              "download_url_zh": "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip",
               "download_url_en": "https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip",
-              "file_name_hint": "cudart-llama-bin-win-cuda-12.4-x64.zip"
+              "file_name_hint": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+              "mirrors_zh": [
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip"
+              ],
+              "mirrors_en": [
+                "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-12.4-x64.zip"
+              ]
             }
           },
           "cuda13": {
             "label": "CUDA 13.5",
             "main": {
-              "download_url_zh": "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip",
+              "download_url_zh": "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip",
               "download_url_en": "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip",
-              "file_name_hint": "llama-b13552-bin-win-cuda-13.5-x64.zip"
+              "file_name_hint": "llama-b13552-bin-win-cuda-13.5-x64.zip",
+              "mirrors_zh": [
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip"
+              ],
+              "mirrors_en": [
+                "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/llama-b13552-bin-win-cuda-13.5-x64.zip"
+              ]
             },
             "dlls": {
-              "download_url_zh": "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip",
+              "download_url_zh": "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip",
               "download_url_en": "https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip",
-              "file_name_hint": "cudart-llama-bin-win-cuda-13.5-x64.zip"
+              "file_name_hint": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+              "mirrors_zh": [
+                "https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip"
+              ],
+              "mirrors_en": [
+                "https://hk.gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip",
+                "https://ghproxy.net/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip",
+                "https://gh-proxy.com/https://github.com/ggml-org/llama.cpp/releases/download/b13552/cudart-llama-bin-win-cuda-13.5-x64.zip"
+              ]
             }
           }
         }

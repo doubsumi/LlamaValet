@@ -895,4 +895,10 @@ export const EN = {
   "解压后请点击「自动查找」或「浏览…」选择新的 llama-server.exe 并保存设置。": "After extracting, click \"Auto-find\" or \"Browse…\" to select the new llama-server.exe and save the settings.",
   "① 点击「下载 llama-server」直接下载适配当前系统、界面语言与显卡的压缩包到系统下载目录（{variant}）": "① Click \"Download llama-server\" to download the archive matching your OS, UI language and GPU directly into your Downloads folder ({variant})",
   "② 把主包与 DLLs 运行库包都解压到同一目录（如 D:\\llama.cpp），确认里面有 llama-server.exe 且 DLLs 与它在同一级": "② Extract both the main archive and the DLLs archive into the same folder (e.g. D:\\llama.cpp); make sure llama-server.exe and the DLLs are side by side",
+  "正在下载 llama-server": "Downloading llama-server",
+  "准备下载…": "Preparing download…",
+  "测速选源…": "Testing mirrors…",
+  "已完成": "Done",
+  "DLLs 运行库": "Runtime DLLs",
+  "主程序": "Main package",
 } as const;

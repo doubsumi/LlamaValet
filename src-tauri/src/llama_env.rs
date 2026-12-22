@@ -9,11 +9,13 @@
 //!   and extracts them together into a user-chosen directory (Windows `tar.exe`, built-in zip
 //!   support, no extra crates).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -210,19 +212,159 @@ fn zip_magic(path: &Path) -> bool {
 /// Minimum plausible size for a llama.cpp Windows archive (guards against HTML error pages).
 pub const MIN_ARCHIVE_BYTES: u64 = 100_000;
 
-/// Download one archive to `dest` (via system `curl.exe`) if it is not already a valid zip of
-/// sufficient size. Returns the final size in bytes. Only invoked after an explicit user click.
-pub async fn download_file(url: &str, dest: &Path, label: &str) -> Result<u64, String> {
-    if let Ok(meta) = fs::metadata(dest) {
-        if meta.is_file() && meta.len() >= MIN_ARCHIVE_BYTES && zip_magic(dest) {
-            return Ok(meta.len());
+/// Progress callback invoked while downloading: `(downloaded_bytes, total_bytes, speed_bps, source_url)`.
+pub type ProgressSink = Arc<dyn Fn(u64, Option<u64>, f64, &str) + Send + Sync>;
+
+/// One download source after speed probing.
+#[derive(Debug, Clone, PartialEq)]
+struct RankedSource {
+    url: String,
+    total: Option<u64>,
+}
+
+/// Parse the total archive size out of curl `-D` response headers.
+/// Prefers `Content-Range: bytes a-b/total` (range probe) and falls back to `Content-Length`
+/// (last positive value; redirect response bodies usually carry length 0).
+pub fn parse_total_from_headers(text: &str) -> Option<u64> {
+    let mut range_total: Option<u64> = None;
+    let mut content_length: Option<u64> = None;
+    for line in text.lines() {
+        let lower = line.trim().to_ascii_lowercase();
+        if let Some(rest) = lower.strip_prefix("content-range:") {
+            if let Some((_, total)) = rest.split_once('/') {
+                if let Ok(n) = total.trim().parse::<u64>() {
+                    if n > 0 {
+                        range_total = Some(n);
+                    }
+                }
+            }
+        } else if let Some(rest) = lower.strip_prefix("content-length:") {
+            if let Ok(n) = rest.trim().parse::<u64>() {
+                if n > 0 {
+                    content_length = Some(n);
+                }
+            }
         }
     }
-    let file_name = dest
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| label.to_string());
-    let part = dest.with_file_name(format!("{file_name}.part"));
+    range_total.or(content_length)
+}
+
+/// Probe one source with a bounded ranged request: measure throughput and read the total size.
+/// Returns `(speed_bytes_per_sec, total_bytes)` when the source served at least a little data.
+async fn probe_source(url: &str) -> Option<(f64, Option<u64>)> {
+    let tag = format!("llamavalet-probe-{}", uuid::Uuid::new_v4());
+    let probe = std::env::temp_dir().join(format!("{tag}.bin"));
+    let headers = std::env::temp_dir().join(format!("{tag}.hdr"));
+    let mut cmd = tokio::process::Command::new("curl.exe");
+    cmd.args([
+        "-sSL",
+        "--ssl-no-revoke",
+        "--proto",
+        "=https",
+        "--proto-redir",
+        "=https",
+        "--connect-timeout",
+        "5",
+        "--max-time",
+        "5",
+        "-A",
+        "LlamaValet",
+        "-r",
+        "0-262143",
+        "-D",
+    ])
+    .arg(&headers)
+    .arg("-o")
+    .arg(&probe)
+    .arg("-w")
+    .arg("%{http_code} %{size_download} %{time_total}")
+    .arg("--")
+    .arg(url)
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = tokio::time::timeout(Duration::from_secs(7), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let line = stdout.trim().lines().last().unwrap_or("").trim();
+    let mut parts = line.split_whitespace();
+    let http: u32 = parts.next()?.parse().ok()?;
+    let size: u64 = parts.next()?.parse().ok()?;
+    let elapsed: f64 = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+    let total = fs::read_to_string(&headers)
+        .ok()
+        .and_then(|h| parse_total_from_headers(&h));
+    let _ = fs::remove_file(&probe);
+    let _ = fs::remove_file(&headers);
+    if (http == 200 || http == 206) && size > 0 && elapsed > 0.0 {
+        Some((size as f64 / elapsed.max(0.001), total))
+    } else {
+        None
+    }
+}
+
+/// Probe every candidate source concurrently and order them fastest-first. Sources that fail
+/// probing are kept at the end (in config order) so a real download can still retry them.
+async fn rank_sources(urls: &[String]) -> Vec<RankedSource> {
+    let mut unique: Vec<String> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    for raw in urls {
+        let url = raw.trim().to_string();
+        if !url.is_empty() && seen.insert(url.clone()) {
+            unique.push(url);
+        }
+    }
+    let mut handles = Vec::new();
+    for url in &unique {
+        let url = url.clone();
+        handles.push(tokio::spawn(async move {
+            let probe = probe_source(&url).await;
+            (url, probe)
+        }));
+    }
+    let mut fast: Vec<(f64, RankedSource)> = Vec::new();
+    let mut fallback: Vec<RankedSource> = Vec::new();
+    for handle in handles {
+        match handle.await {
+            Ok((url, Some((speed, total)))) => fast.push((speed, RankedSource { url, total })),
+            Ok((url, None)) => fallback.push(RankedSource { url, total: None }),
+            Err(_) => {}
+        }
+    }
+    fast.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut out: Vec<RankedSource> = fast.into_iter().map(|(_, source)| source).collect();
+    out.extend(fallback);
+    out
+}
+
+/// Run one curl download attempt (resume-aware) with periodic progress polling.
+/// Returns `Err((message, resume_unsupported))`.
+async fn curl_attempt(
+    url: &str,
+    part: &Path,
+    total: Option<u64>,
+    resume: bool,
+    sink: &Option<ProgressSink>,
+) -> Result<(), (String, bool)> {
+    let existing = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    if let Some(total) = total {
+        if existing >= total && total > 0 {
+            // A full-size stale `.part` that failed validation earlier: restart from scratch.
+            let _ = fs::remove_file(part);
+        }
+    }
+    let resume = resume && fs::metadata(part).map(|m| m.len() > 0).unwrap_or(false);
+    let err_path = part.with_extension("curl-err");
+    let _ = fs::remove_file(&err_path);
+    let err_file = fs::File::create(&err_path)
+        .map_err(|err| (format!("无法创建下载日志：{err}"), false))?;
 
     let mut cmd = tokio::process::Command::new("curl.exe");
     cmd.args([
@@ -233,56 +375,158 @@ pub async fn download_file(url: &str, dest: &Path, label: &str) -> Result<u64, S
         "--proto-redir",
         "=https",
         "--connect-timeout",
-        "30",
+        "15",
         "--speed-limit",
-        "1024",
+        "8192",
         "--speed-time",
-        "120",
-        "--retry",
-        "2",
+        "30",
         "-A",
         "LlamaValet",
-        "-o",
-    ])
-    .arg(&part)
-    .arg("--")
-    .arg(url)
-    .stdin(Stdio::null())
-    .stdout(Stdio::null())
-    .stderr(Stdio::piped());
+    ]);
+    if resume {
+        cmd.args(["-C", "-"]);
+    }
+    cmd.arg("-o")
+        .arg(part)
+        .arg("--")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(err_file));
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    let output = tokio::time::timeout(Duration::from_secs(7200), cmd.output())
-        .await
-        .map_err(|_| format!("下载 {label} 超时"))?
-        .map_err(|err| {
-            let _ = fs::remove_file(&part);
-            format!("无法执行 curl.exe 下载 {label}：{err}")
-        })?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let text = stderr.trim();
-        let detail: String = text.chars().take(200).collect();
-        let _ = fs::remove_file(&part);
-        return Err(if detail.is_empty() {
-            format!("下载 {label} 失败（退出码 {}）", output.status.code().unwrap_or(-1))
-        } else {
-            format!("下载 {label} 失败：{detail}")
-        });
+    let mut child = cmd
+        .spawn()
+        .map_err(|err| (format!("无法执行 curl.exe 下载：{err}"), false))?;
+
+    let started = Instant::now();
+    let start_bytes = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+    if let Some(cb) = sink {
+        cb(start_bytes, total, 0.0, url);
     }
-    let meta = fs::metadata(&part).map_err(|err| format!("下载 {label} 后未找到文件：{err}"))?;
-    if meta.len() < MIN_ARCHIVE_BYTES || !zip_magic(&part) {
-        let _ = fs::remove_file(&part);
-        return Err(format!("下载的 {label} 不是有效的 zip 压缩包（可能下载被拦截或网络异常）"));
+    let mut last_bytes = start_bytes;
+    let mut last_at = started;
+    let status = loop {
+        tokio::select! {
+            waited = child.wait() => break waited,
+            _ = tokio::time::sleep(Duration::from_millis(400)) => {
+                let bytes = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+                let now = Instant::now();
+                let dt = now.duration_since(last_at).as_secs_f64();
+                if let Some(cb) = sink {
+                    let speed = if dt > 0.05 {
+                        bytes.saturating_sub(last_bytes) as f64 / dt
+                    } else {
+                        0.0
+                    };
+                    cb(bytes, total, speed, url);
+                }
+                last_bytes = bytes;
+                last_at = now;
+            }
+        }
+    };
+    let status = status.map_err(|err| (format!("等待 curl.exe 失败：{err}"), false))?;
+    let stderr_text = fs::read_to_string(&err_path).unwrap_or_default();
+    let _ = fs::remove_file(&err_path);
+    if status.success() {
+        let bytes = fs::metadata(part).map(|m| m.len()).unwrap_or(0);
+        if let Some(cb) = sink {
+            let elapsed = started.elapsed().as_secs_f64().max(0.001);
+            let speed = bytes.saturating_sub(start_bytes) as f64 / elapsed;
+            cb(bytes, total, speed, url);
+        }
+        return Ok(());
     }
-    if dest.exists() {
-        let _ = fs::remove_file(dest);
+    let code = status.code().unwrap_or(-1);
+    let detail: String = stderr_text.trim().chars().take(200).collect();
+    let msg = if detail.is_empty() {
+        format!("curl 退出码 {code}")
+    } else {
+        detail
+    };
+    // curl exit 33: server does not support byte ranges for resume. Caller restarts clean.
+    Err((msg, code == 33))
+}
+
+/// Download one archive to `dest` (via system `curl.exe`) if it is not already a valid zip of
+/// sufficient size. Candidate URLs are speed-probed first; the fastest working source is used,
+/// with automatic mirror failover (resuming the `.part` file) and slow-transfer detection.
+/// Returns `(final_bytes, source_url)`. Only invoked after an explicit user click.
+pub async fn download_file(
+    urls: &[String],
+    dest: &Path,
+    label: &str,
+    progress: Option<ProgressSink>,
+) -> Result<(u64, String), String> {
+    if let Ok(meta) = fs::metadata(dest) {
+        if meta.is_file() && meta.len() >= MIN_ARCHIVE_BYTES && zip_magic(dest) {
+            return Ok((meta.len(), String::new()));
+        }
     }
-    fs::rename(&part, dest).map_err(|err| format!("保存 {label} 失败：{err}"))?;
-    Ok(meta.len())
+    let file_name = dest
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| label.to_string());
+    let part = dest.with_file_name(format!("{file_name}.part"));
+
+    let sources = rank_sources(urls).await;
+    if sources.is_empty() {
+        return Err(format!("{label} 没有可用的下载源"));
+    }
+    let mut errors: Vec<String> = Vec::new();
+    for source in &sources {
+        if let Some(total) = source.total {
+            let existing = fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+            if existing >= total && total > 0 && !zip_magic(&part) {
+                let _ = fs::remove_file(&part);
+            }
+        }
+        let first = curl_attempt(&source.url, &part, source.total, true, &progress).await;
+        let outcome = match first {
+            Ok(()) => Ok(()),
+            Err((_, true)) => {
+                // Server rejected resume: drop the partial file and retry this source clean.
+                let _ = fs::remove_file(&part);
+                curl_attempt(&source.url, &part, source.total, false, &progress).await
+            }
+            Err(err) => Err(err),
+        };
+        match outcome {
+            Ok(()) => {
+                let meta = fs::metadata(&part)
+                    .map_err(|err| format!("下载 {label} 后未找到文件：{err}"))?;
+                if meta.len() < MIN_ARCHIVE_BYTES || !zip_magic(&part) {
+                    let _ = fs::remove_file(&part);
+                    errors.push(format!("{} 返回的不是有效 zip 压缩包", host_of(&source.url)));
+                    continue;
+                }
+                if dest.exists() {
+                    let _ = fs::remove_file(dest);
+                }
+                fs::rename(&part, dest).map_err(|err| format!("保存 {label} 失败：{err}"))?;
+                return Ok((meta.len(), source.url.clone()));
+            }
+            Err((msg, _)) => {
+                errors.push(format!("{}：{msg}", host_of(&source.url)));
+            }
+        }
+    }
+    Err(format!("下载 {label} 失败（{}）：{}", errors.len(), errors.join("；")))
+}
+
+/// Host part of a URL, for concise error/progress labels.
+pub fn host_of(url: &str) -> String {
+    url.split("://")
+        .nth(1)
+        .unwrap_or(url)
+        .split('/')
+        .next()
+        .unwrap_or(url)
+        .to_string()
 }
 
 /// Run `tar.exe -xf` for one archive into `dest` (bsdtar supports zip on Windows 10/11).
@@ -410,6 +654,17 @@ mod tests {
 
         assert!(detect_backend(&cpu.join("missing.exe")).is_none());
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn content_range_and_length_headers_yield_total_size() {
+        let headers = "HTTP/1.1 302 Found\r\ncontent-length: 0\r\nLocation: https://x/y\r\n\r\nHTTP/1.1 206 Partial Content\r\ncontent-length: 262144\r\ncontent-range: bytes 0-262143/239727416\r\n";
+        assert_eq!(parse_total_from_headers(headers), Some(239727416));
+        let headers_len = "HTTP/1.1 200 OK\nContent-Length: 426314199\n";
+        assert_eq!(parse_total_from_headers(headers_len), Some(426314199));
+        assert_eq!(parse_total_from_headers("content-range: bytes 0-9/*"), None);
+        assert_eq!(parse_total_from_headers("no headers here"), None);
+        assert_eq!(host_of("https://hk.gh-proxy.com/https://github.com/x"), "hk.gh-proxy.com");
     }
 
     #[test]
