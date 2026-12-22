@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Sidebar, type PageKey } from "./components/Sidebar";
 import { ToastProvider, useToast } from "./components/toast";
 import { TooltipLayer } from "./components/Tooltip";
 import { TitleBar } from "./components/TitleBar";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { AppSettingsModal } from "./components/AppSettingsModal";
+import { CloseDownloadModal, type CloseDownloadStage } from "./components/CloseDownloadModal";
 import { Dashboard } from "./pages/Dashboard";
 import { ModelsPage } from "./pages/ModelsPage";
 import { SessionsPage } from "./pages/SessionsPage";
@@ -15,10 +17,15 @@ import { api, errText, type OnboardingStatus } from "./lib/api";
 import { applyTheme, readTheme, type Theme } from "./lib/theme";
 import { readBackground, saveBackground, surfaceTokens, type BackgroundSettings } from "./lib/background";
 import { I18nProvider, useI18n } from "./lib/i18n";
+import { isActiveDownloadJob, useDownloadJobs } from "./lib/useDownloadJobs";
 
 function Shell() {
   const { t } = useI18n();
   const toast = useToast();
+  const downloadJobs = useDownloadJobs();
+  const activeDownloadJobs = downloadJobs.filter(isActiveDownloadJob);
+  const [closeStage, setCloseStage] = useState<CloseDownloadStage | null>(null);
+  const [closeBusy, setCloseBusy] = useState(false);
   const [page, setPage] = useState<PageKey>("dashboard");
   const [theme, setTheme] = useState<Theme>(() => readTheme());
   const [background, setBackground] = useState<BackgroundSettings>(() => readBackground());
@@ -110,6 +117,62 @@ function Shell() {
     }
   };
 
+  const activeDownloadRef = useRef(activeDownloadJobs);
+  activeDownloadRef.current = activeDownloadJobs;
+
+  // Intercept window close while downloads are running: ask whether to keep downloading in the
+  // background (minimize) or stop downloads & exit (then ask about incomplete files).
+  useEffect(() => {
+    let disposed = false;
+    let unlisten: (() => void) | undefined;
+    void getCurrentWindow()
+      .onCloseRequested((event) => {
+        if (disposed) return;
+        if (activeDownloadRef.current.length === 0) return;
+        event.preventDefault();
+        setCloseBusy(false);
+        setCloseStage("ask");
+      })
+      .then((fn) => {
+        if (disposed) fn();
+        else unlisten = fn;
+      });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  // If downloads finish naturally while the close prompt is open, honor the close request.
+  useEffect(() => {
+    if (closeStage === null || closeBusy) return;
+    if (activeDownloadJobs.length > 0) return;
+    setCloseStage(null);
+    void api.exitApp();
+  }, [closeStage, closeBusy, activeDownloadJobs.length]);
+
+  const closeKeepDownloading = async () => {
+    setCloseStage(null);
+    try {
+      await getCurrentWindow().minimize();
+      toast("info", t("已最小化窗口，下载在后台继续；点击任务栏图标可随时查看进度。"));
+    } catch (err) {
+      toast("error", t("最小化窗口失败：{errText}", { errText: errText(err) }));
+    }
+  };
+
+  const closeStopAndExit = async (deletePartials: boolean) => {
+    setCloseBusy(true);
+    try {
+      await api.stopAllDownloads(deletePartials);
+      await api.exitApp();
+    } catch (err) {
+      setCloseBusy(false);
+      setCloseStage("ask");
+      toast("error", t("停止下载失败：{errText}", { errText: errText(err) }));
+    }
+  };
+
   const openGuide = useCallback(async () => {
     setGuideOpen(true);
     setOnboardingDismissed(false);
@@ -187,6 +250,18 @@ function Shell() {
         background={background}
         onBackgroundChange={changeBackground}
       />
+      {closeStage && (
+        <CloseDownloadModal
+          stage={closeStage}
+          activeCount={activeDownloadJobs.length}
+          busy={closeBusy}
+          onCancel={() => setCloseStage(null)}
+          onBackground={() => void closeKeepDownloading()}
+          onStopAndExit={() => setCloseStage("partials")}
+          onBack={() => setCloseStage("ask")}
+          onExit={(deletePartials) => void closeStopAndExit(deletePartials)}
+        />
+      )}
     </div>
   );
 }

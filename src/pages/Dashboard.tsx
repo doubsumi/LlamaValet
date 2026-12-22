@@ -176,7 +176,24 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
     }
   };
 
+  const requestSwitchModel = (model: ModelEntry) => {
+    if (startingModelId) return;
+    if (active?.state === "running" && active.model_id === model.id) {
+      toast("info", t("「{name}」已经是当前活跃模型", { name: model.name }));
+      return;
+    }
+    setSwitchTarget(model);
+  };
+
+  const confirmSwitchModel = async () => {
+    const model = switchTarget;
+    if (!model || startingModelId) return;
+    await handleQuickStart(model);
+    setSwitchTarget(null);
+  };
+
   const [logOpen, setLogOpen] = useState(false);
+  const [switchTarget, setSwitchTarget] = useState<ModelEntry | null>(null);
   const [stopping, setStopping] = useState(false);
   const handleStop = async () => {
     setStopping(true);
@@ -596,7 +613,7 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
                 key={m.id}
                 model={m}
                 active={active?.model_id === m.id && active.state === "running"}
-                onClick={() => onNavigate("models")}
+                onClick={() => requestSwitchModel(m)}
               />
             ))}
           </div>
@@ -631,6 +648,16 @@ export function Dashboard({ onNavigate, isActive }: { onNavigate: (page: PageKey
       />
 
       <LogModal open={logOpen} onClose={() => setLogOpen(false)} instance={active} />
+
+      <SwitchModelConfirmModal
+        target={switchTarget}
+        activeName={
+          active && (active.state === "running" || active.state === "starting") ? active.model_name : null
+        }
+        switching={switchTarget !== null && startingModelId === switchTarget.id}
+        onCancel={() => setSwitchTarget(null)}
+        onConfirm={() => void confirmSwitchModel()}
+      />
     </div>
   );
 }
@@ -977,7 +1004,7 @@ function ModelMiniRow({ model, active, onClick }: { model: ModelEntry; active: b
     <button
       type="button"
       onClick={onClick}
-      data-tooltip={t("{p}查看「{name}」的启动与参数", { p: active ? t("当前运行中 · ") : "", name: model.name })}
+      data-tooltip={t("点击切换到「{name}」", { name: model.name })}
       className={cx(
         "flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition active:scale-[0.995]",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/40",
@@ -1014,5 +1041,75 @@ function ModelMiniRow({ model, active, onClick }: { model: ModelEntry; active: b
           {t("未知量化")}</Badge>
       )}
     </button>
+  );
+}
+
+function SwitchModelConfirmModal({
+  target,
+  activeName,
+  switching,
+  onCancel,
+  onConfirm,
+}: {
+  target: ModelEntry | null;
+  activeName: string | null;
+  switching: boolean;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useI18n();
+  if (!target) return null;
+  const runningOther = Boolean(activeName && activeName !== target.name);
+  const description = runningOther
+    ? t("当前正在运行「{current}」。是否直接切换到「{name}」？切换会停止当前实例并启动新模型。", {
+        current: activeName ?? "",
+        name: target.name,
+      })
+    : t("是否直接启动并切换到「{name}」？", { name: target.name });
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[2px]">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={t("切换到「{name}」", { name: target.name })}
+        className="animate-modal-in w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl shadow-slate-900/25 ring-1 ring-slate-900/5"
+      >
+        <div className="flex items-start gap-3">
+          <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+            <Sparkles className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[14px] font-semibold text-slate-900">
+              {t("切换到「{name}」", { name: target.name })}
+            </h3>
+            <p className="mt-1.5 text-[12.5px] leading-5 text-slate-600">{description}</p>
+            <p className="mt-1 text-[11.5px] leading-5 text-slate-500">
+              {t("切换后将使用该模型的默认参数（上下文 {ctx}）启动 llama-server。", { ctx: target.ctx_size })}
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={switching}
+                data-tooltip={t("关闭弹窗，不切换当前模型")}
+                onClick={onCancel}
+              >
+                {t("取消")}
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                icon={switching ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+                loading={switching}
+                data-tooltip={t("停止当前实例并启动「{name}」作为新的活跃模型", { name: target.name })}
+                onClick={onConfirm}
+              >
+                {switching ? t("正在切换…") : t("切换模型")}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -1,9 +1,14 @@
+import { useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Badge, cx } from "./ui";
+import { DownloadProgressPanel } from "./DownloadProgressPanel";
+import { useToast } from "./toast";
 import { useI18n } from "../lib/i18n";
 import { formatBytes } from "../lib/format";
-import { approxSizeBytes, downloadUrlFor, recommendationModels } from "../lib/recommendation";
-import type { OnboardingStatus } from "../lib/api";
+import { approxSizeBytes, recommendationModels } from "../lib/recommendation";
+import { api, errText, type CatalogModel, type OnboardingStatus } from "../lib/api";
+import { latestGroup, useDownloadJobs } from "../lib/useDownloadJobs";
 
 function fmtGb(v: number): string {
   const rounded = Math.round(v);
@@ -20,15 +25,44 @@ export function RecommendationCard({
   onOpenUrl,
   onUpdateConfig,
   updatingConfig = false,
+  onDownloaded,
   className,
 }: {
   status: OnboardingStatus;
   onOpenUrl: (url: string, toastText: string) => void;
   onUpdateConfig?: () => void;
   updatingConfig?: boolean;
+  /** Called after an in-app GGUF download completed and was registered. */
+  onDownloaded?: () => void;
   className?: string;
 }) {
   const { t, lang } = useI18n();
+  const toast = useToast();
+  const queryClient = useQueryClient();
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const allJobs = useDownloadJobs();
+  const modelJobs = downloadingKey
+    ? latestGroup(allJobs, (j) => j.kind === "gguf" && j.target === downloadingKey)
+    : [];
+  const downloadOptional = async (m: CatalogModel) => {
+    if (downloadingKey) return;
+    setDownloadError(null);
+    setDownloadingKey(m.key);
+    try {
+      const res = await api.downloadGgufModel(m.key, lang);
+      void queryClient.invalidateQueries({ queryKey: ["models"] });
+      toast("success", t("已下载并登记模型「{name}」（{file}）", {
+        name: m.display_name,
+        file: res.file_name,
+      }));
+      onDownloaded?.();
+    } catch (err) {
+      setDownloadError(t("下载模型失败：{errText}", { errText: errText(err) }));
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
   const rec = status.recommendation;
   const { defaultModel, optionalModels } = recommendationModels(status);
 
@@ -175,23 +209,28 @@ export function RecommendationCard({
               </span>
               <button
                 type="button"
-                data-tooltip={t("点击后由默认浏览器直接下载 GGUF 文件")}
-                onClick={() =>
-                  onOpenUrl(
-                    downloadUrlFor(m, lang),
-                    t("已在浏览器开始下载 {name}（约 {formatBytes}）", {
-                      name: m.display_name,
-                      formatBytes: formatBytes(approxSizeBytes(m)),
-                    }),
-                  )
-                }
-                className="text-[11px] font-medium text-indigo-600 underline-offset-2 transition-colors hover:text-indigo-800 hover:underline"
+                disabled={downloadingKey !== null}
+                data-tooltip={t("在应用内下载可选 GGUF 并自动登记（约 {formatBytes}）", {
+                  formatBytes: formatBytes(approxSizeBytes(m)),
+                })}
+                onClick={() => void downloadOptional(m)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 underline-offset-2 transition-colors hover:text-indigo-800 hover:underline active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {t("下载可选模型")}
+                {downloadingKey === m.key && <Loader2 className="h-3 w-3 animate-spin" />}
+                {downloadingKey === m.key ? t("下载中…") : t("下载可选模型")}
               </button>
             </div>
           ))}
         </div>
+      )}
+
+      {downloadingKey && modelJobs.length > 0 && (
+        <DownloadProgressPanel jobs={modelJobs} className="mt-2.5" />
+      )}
+      {downloadError && (
+        <p className="mt-2 break-words rounded-lg bg-rose-50 px-2.5 py-1.5 text-[11.5px] leading-5 text-rose-600">
+          {downloadError}
+        </p>
       )}
 
       {rec.downgrade_chain.length > 1 && (

@@ -389,6 +389,38 @@ export interface LlamaExtractResult {
   backend: LlamaBackendInfo | null;
 }
 
+/** Live download job snapshot from `list_download_jobs` / `download-job-updated` events. */
+export interface DownloadJobSnapshot {
+  id: string;
+  group_id: string;
+  /** `llama` (llama-server bundle) or `gguf` (model weights). */
+  kind: string;
+  target: string;
+  title: string;
+  /** `main` | `dlls` for llama; `model` for GGUF. */
+  role: string;
+  index: number;
+  file_name: string;
+  dest_path: string;
+  urls: string[];
+  status: "probing" | "downloading" | "paused" | "done" | "error" | "cancelled";
+  downloaded: number;
+  total: number | null;
+  speed_bps: number;
+  source: string;
+  error: string | null;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface GgufDownloadResult {
+  file_name: string;
+  path: string;
+  bytes: number;
+  already_exists: boolean;
+  entry: ModelEntry;
+}
+
 export interface DeleteLogsResult {
   deleted: number;
   failed: number;
@@ -453,6 +485,15 @@ export const api = {
   /** Explicit user action: extract downloaded archives together into `destDir` and configure. */
   extractLlamaArchives: (fileNames: string[], destDir: string) =>
     invoke<LlamaExtractResult>("extract_llama_archives", { fileNames, destDir }),
+  /** Explicit user action: download a recommended GGUF into Downloads and auto-register it. */
+  downloadGgufModel: (modelKey: string, lang: string) =>
+    invoke<GgufDownloadResult>("download_gguf_model", { modelKey, lang }),
+  listDownloadJobs: () => invoke<DownloadJobSnapshot[]>("list_download_jobs"),
+  setDownloadPaused: (ids: string[], paused: boolean) =>
+    invoke<number>("set_download_paused", { ids, paused }),
+  stopAllDownloads: (deletePartials: boolean) =>
+    invoke<number>("stop_all_downloads", { deletePartials }),
+  exitApp: () => invoke<void>("exit_app"),
 
   /** Start a model; structured startup failures are returned as `{ ok: false, error }` instead of thrown. */
   startModel: async (modelId: string, params: StartParams): Promise<StartResult> => {

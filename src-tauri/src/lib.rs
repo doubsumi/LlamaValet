@@ -4,6 +4,7 @@ pub mod finder;
 pub mod firewall;
 pub mod gguf;
 pub mod gpu;
+pub mod download_jobs;
 pub mod hardware;
 pub mod llama_env;
 pub mod metrics;
@@ -88,6 +89,11 @@ pub fn run() {
             commands::get_llama_variant_plan,
             commands::get_llama_server_backend,
             commands::download_llama_bundle,
+            commands::download_gguf_model,
+            commands::list_download_jobs,
+            commands::set_download_paused,
+            commands::stop_all_downloads,
+            commands::exit_app,
             commands::check_llama_downloads,
             commands::extract_llama_archives,
             commands::start_model,
@@ -114,6 +120,9 @@ pub fn run() {
     // also guarantees cleanup if the app crashes), and flush pending stats. Idempotent so
     // running it on both ExitRequested and Exit is safe.
     let cleanup = move |state: &SharedState| {
+        // Last-resort: kill any download curl children still running (keep `.part` files here;
+        // the explicit "stop & delete partials" path removes them before `app.exit`).
+        download_jobs::abort_all_sync(false);
         firewall::shutdown(state);
         process::shutdown(state);
         metrics::flush_stats_sync(state);

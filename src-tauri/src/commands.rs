@@ -277,31 +277,7 @@ pub struct AddModelResult {
 #[tauri::command]
 pub fn add_model_file(state: State<'_, SharedState>, path: String) -> Result<AddModelResult, String> {
     let path = PathBuf::from(path.trim());
-    let scanned = scanner::import_single_file(&path)?;
-    let config = state.config().clone();
-    let key = path_key(Path::new(&scanned.primary_file));
-    let mut models = state.write_models();
-    if let Some(existing) = models
-        .iter()
-        .find(|m| path_key(Path::new(&m.primary_file)) == key)
-        .cloned()
-    {
-        return Ok(AddModelResult {
-            already_exists: true,
-            entry: existing,
-        });
-    }
-    scanner::merge_scanned(&mut models, vec![scanned], &config);
-    let entry = models
-        .iter()
-        .find(|m| path_key(Path::new(&m.primary_file)) == key)
-        .cloned()
-        .ok_or_else(|| "保存模型失败".to_string())?;
-    state.persist_models(&models)?;
-    Ok(AddModelResult {
-        already_exists: false,
-        entry,
-    })
+    register_model_path(state.inner(), &path)
 }
 
 /// Fields editable from the UI (disk-derived fields like `files`/`size_bytes` are never edited here).
@@ -483,102 +459,46 @@ pub fn get_llama_server_backend(
     crate::llama_env::detect_backend(Path::new(trimmed))
 }
 
-/// Progress event payload for `llama-download-progress` (emitted while a user-triggered
-/// llama-server bundle download is running, so the UI can show a real progress bar).
+/// Result of an in-app GGUF model download (also auto-registered into the model library).
 #[derive(Debug, Clone, Serialize)]
-pub struct LlamaDownloadProgress {
-    pub variant: String,
-    /// `main` (llama.cpp archive) or `dlls` (CUDA runtime DLLs archive).
-    pub role: String,
+pub struct GgufDownloadResult {
     pub file_name: String,
-    pub index: usize,
-    pub total_files: usize,
-    pub downloaded: u64,
-    pub total: Option<u64>,
-    pub speed_bps: f64,
-    pub source: String,
-    /// `probing` | `downloading` | `done` | `error`
-    pub stage: String,
+    pub path: String,
+    pub bytes: u64,
+    pub already_exists: bool,
+    pub entry: ModelEntry,
 }
 
-struct LlamaDownloadJob {
-    role: String,
-    file_name: String,
-    index: usize,
-    urls: Vec<String>,
+fn short_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string().chars().take(8).collect()
 }
 
-async fn download_server_file(
-    app: AppHandle,
-    variant: String,
-    role: String,
-    file_name: String,
-    index: usize,
-    total_files: usize,
-    urls: Vec<String>,
-    dir: PathBuf,
-) -> Result<LlamaBundleFile, String> {
-    let safe = crate::llama_env::safe_archive_name(&file_name)?;
-    let path = dir.join(&safe);
-    let emit = |stage: &str, downloaded: u64, total: Option<u64>, speed_bps: f64, source: &str| {
-        let payload = LlamaDownloadProgress {
-            variant: variant.clone(),
-            role: role.clone(),
-            file_name: safe.clone(),
-            index,
-            total_files,
-            downloaded,
-            total,
-            speed_bps,
-            source: source.to_string(),
-            stage: stage.to_string(),
-        };
-        let _ = app.emit("llama-download-progress", payload);
-    };
-    emit("probing", 0, None, 0.0, "");
-    let sink: crate::llama_env::ProgressSink = Arc::new({
-        let variant = variant.clone();
-        let role = role.clone();
-        let file_name = safe.clone();
-        let app = app.clone();
-        move |downloaded, total, speed_bps, source| {
-            let payload = LlamaDownloadProgress {
-                variant: variant.clone(),
-                role: role.clone(),
-                file_name: file_name.clone(),
-                index,
-                total_files,
-                downloaded,
-                total,
-                speed_bps,
-                source: source.to_string(),
-                stage: "downloading".to_string(),
-            };
-            let _ = app.emit("llama-download-progress", payload);
-        }
-    });
-    match crate::llama_env::download_file(&urls, &path, &safe, Some(sink)).await {
-        Ok((bytes, source)) => {
-            emit("done", bytes, Some(bytes), 0.0, &source);
-            Ok(LlamaBundleFile {
-                file_name: safe,
-                path: path.to_string_lossy().to_string(),
-                bytes,
-            })
-        }
-        Err(err) => {
-            // Keep the last sample data from the error message; the UI hides the bar on failure.
-            emit("error", 0, None, 0.0, "");
-            Err(err)
-        }
+/// Register one downloaded/local GGUF file into the model library (used by add_model_file and
+/// after an in-app model download finishes).
+fn register_model_path(state: &SharedState, path: &Path) -> Result<AddModelResult, String> {
+    let scanned = scanner::import_single_file(path)?;
+    let config = state.config().clone();
+    let key = path_key(Path::new(&scanned.primary_file));
+    let mut models = state.write_models();
+    if let Some(existing) = models
+        .iter()
+        .find(|m| path_key(Path::new(&m.primary_file)) == key)
+        .cloned()
+    {
+        return Ok(AddModelResult { already_exists: true, entry: existing });
     }
+    scanner::merge_scanned(&mut models, vec![scanned], &config);
+    let entry = models
+        .iter()
+        .find(|m| path_key(Path::new(&m.primary_file)) == key)
+        .cloned()
+        .ok_or_else(|| "保存模型失败".to_string())?;
+    state.persist_models(&models)?;
+    Ok(AddModelResult { already_exists: false, entry })
 }
 
 /// Explicit user action: download the llama-server bundle for the chosen variant directly into
-/// the user's Downloads folder. CUDA variants fetch both the main archive and the CUDA runtime
-/// DLLs archive concurrently. Each file speed-probes its configured mirrors and fails over
-/// automatically (resuming the `.part` file). Progress is emitted as `llama-download-progress`.
-/// No network happens unless this command is invoked.
+/// the user's Downloads folder (tracked as download jobs; progress via `download-job-updated`).
 #[tauri::command]
 pub async fn download_llama_bundle(
     app: AppHandle,
@@ -586,7 +506,12 @@ pub async fn download_llama_bundle(
     variant: String,
     lang: String,
 ) -> Result<LlamaBundleDownload, String> {
-    let jobs: Vec<LlamaDownloadJob> = {
+    struct BundleJob {
+        role: &'static str,
+        file_name: String,
+        urls: Vec<String>,
+    }
+    let (variant_label, jobs): (String, Vec<BundleJob>) = {
         let library = state.recommendation_config();
         let windows = &library.config.llama_server.downloads.windows;
         let variants = windows.variants.as_ref().ok_or_else(|| {
@@ -595,80 +520,74 @@ pub async fn download_llama_bundle(
         let variant_cfg = variants
             .get(&variant)
             .ok_or_else(|| format!("未知的 llama-server 下载变体：{variant}"))?;
-        let mut jobs = Vec::new();
-        let mut push_job = |role: &str, file: &crate::recommend::LlamaVariantFile| {
-            let urls = crate::recommend::download_candidates(file, &lang);
-            jobs.push(LlamaDownloadJob {
-                role: role.to_string(),
-                file_name: file.file_name_hint.clone(),
-                index: jobs.len(),
-                urls,
-            });
-        };
-        push_job("main", &variant_cfg.main);
-        if let Some(dlls) = &variant_cfg.dlls {
-            push_job("dlls", dlls);
+        let main_urls = crate::recommend::download_candidates(&variant_cfg.main, &lang);
+        if main_urls.is_empty() {
+            return Err("llama-server 主程序缺少下载直链".to_string());
         }
-        jobs
+        let mut jobs = vec![BundleJob {
+            role: "main",
+            file_name: variant_cfg.main.file_name_hint.clone(),
+            urls: main_urls,
+        }];
+        if let Some(dlls) = &variant_cfg.dlls {
+            let dlls_urls = crate::recommend::download_candidates(dlls, &lang);
+            if dlls_urls.is_empty() {
+                return Err("llama-server DLLs 运行库缺少下载直链".to_string());
+            }
+            jobs.push(BundleJob {
+                role: "dlls",
+                file_name: dlls.file_name_hint.clone(),
+                urls: dlls_urls,
+            });
+        }
+        (variant_cfg.label.clone(), jobs)
     };
     let dir = crate::llama_env::downloads_dir()?;
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|err| format!("无法创建下载目录 {}：{err}", dir.display()))?;
-    let total_files = jobs.len();
-    let mut downloaded: Vec<LlamaBundleFile> = Vec::new();
-    let mut errors: Vec<String> = Vec::new();
-    if jobs.len() == 2 {
-        let mut iter = jobs.into_iter();
-        let a = iter.next().unwrap();
-        let b = iter.next().unwrap();
-        let (ra, rb) = tokio::join!(
-            download_server_file(
-                app.clone(),
-                variant.clone(),
-                a.role,
-                a.file_name,
-                a.index,
-                total_files,
-                a.urls,
-                dir.clone()
-            ),
-            download_server_file(
-                app.clone(),
-                variant.clone(),
-                b.role,
-                b.file_name,
-                b.index,
-                total_files,
-                b.urls,
-                dir.clone()
-            )
+    let group_id = format!("llama-{}-{}", variant, short_id());
+    let title = format!("llama-server · {variant_label}");
+    let mut spawned = Vec::new();
+    for (index, job) in jobs.iter().enumerate() {
+        let safe = crate::llama_env::safe_archive_name(&job.file_name)?;
+        let path = dir.join(&safe);
+        let spec = crate::download_jobs::JobSpec {
+            group_id: group_id.clone(),
+            kind: "llama",
+            target: variant.clone(),
+            title: title.clone(),
+            role: job.role,
+            index,
+            file_name: safe.clone(),
+            dest_path: path.clone(),
+            urls: job.urls.clone(),
+        };
+        let spawned_job = crate::download_jobs::spawn_job(
+            app.clone(),
+            spec,
+            crate::llama_env::DownloadKind::Zip,
+            safe,
         );
-        match ra {
-            Ok(file) => downloaded.push(file),
-            Err(err) => errors.push(err),
-        }
-        match rb {
-            Ok(file) => downloaded.push(file),
-            Err(err) => errors.push(err),
-        }
-    } else {
-        for job in jobs {
-            match download_server_file(
-                app.clone(),
-                variant.clone(),
-                job.role,
-                job.file_name,
-                job.index,
-                total_files,
-                job.urls,
-                dir.clone(),
-            )
-            .await
-            {
-                Ok(file) => downloaded.push(file),
-                Err(err) => errors.push(err),
+        spawned.push((spawned_job, path));
+    }
+    let mut downloaded = Vec::new();
+    let mut errors = Vec::new();
+    for (spawned_job, path) in spawned {
+        match spawned_job.join.await {
+            Ok(Ok((bytes, _source))) => {
+                let file_name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                downloaded.push(LlamaBundleFile {
+                    file_name,
+                    path: path.to_string_lossy().to_string(),
+                    bytes,
+                });
             }
+            Ok(Err(err)) => errors.push(err),
+            Err(err) => errors.push(format!("下载任务失败：{err}")),
         }
     }
     if !errors.is_empty() {
@@ -679,6 +598,107 @@ pub async fn download_llama_bundle(
         dir: dir.to_string_lossy().to_string(),
         files: downloaded,
     })
+}
+
+/// Explicit user action: download the catalog model's GGUF from the recommended direct link
+/// (language-matched primary + the other language as fallback) into Downloads, then register it
+/// in the model library automatically. Tracked as a `gguf` download job.
+#[tauri::command]
+pub async fn download_gguf_model(
+    app: AppHandle,
+    state: State<'_, SharedState>,
+    model_key: String,
+    lang: String,
+) -> Result<GgufDownloadResult, String> {
+    let state = state.inner().clone();
+    let key = model_key.trim().to_string();
+    let (display_name, file_name_hint, primary, alternate) = {
+        let library = state.recommendation_config();
+        let model = library
+            .config
+            .catalog
+            .iter()
+            .find(|m| m.key == key || m.display_name == key)
+            .ok_or_else(|| format!("推荐模型目录中找不到：{key}"))?;
+        let en = lang.eq_ignore_ascii_case("en");
+        let primary = if en { &model.download_url_en } else { &model.download_url_zh };
+        let alternate = if en { &model.download_url_zh } else { &model.download_url_en };
+        (
+            model.display_name.clone(),
+            model.file_name_hint.clone(),
+            primary.trim().to_string(),
+            alternate.trim().to_string(),
+        )
+    };
+    if primary.is_empty() {
+        return Err(format!("模型 {display_name} 缺少下载直链"));
+    }
+    let mut urls = vec![primary.clone()];
+    if !alternate.is_empty() && alternate != primary {
+        urls.push(alternate);
+    }
+    let file_name = crate::llama_env::safe_download_name(&file_name_hint, &[".gguf"])?;
+    let dir = crate::llama_env::downloads_dir()?;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|err| format!("无法创建下载目录 {}：{err}", dir.display()))?;
+    let dest = dir.join(&file_name);
+    let spec = crate::download_jobs::JobSpec {
+        group_id: format!("gguf-{}-{}", key, short_id()),
+        kind: "gguf",
+        target: key.clone(),
+        title: display_name.clone(),
+        role: "model",
+        index: 0,
+        file_name: file_name.clone(),
+        dest_path: dest.clone(),
+        urls,
+    };
+    let spawned = crate::download_jobs::spawn_job(
+        app,
+        spec,
+        crate::llama_env::DownloadKind::Gguf,
+        file_name.clone(),
+    );
+    let (bytes, _source) = match spawned.join.await {
+        Ok(Ok(result)) => result,
+        Ok(Err(err)) => return Err(err),
+        Err(err) => return Err(format!("下载任务失败：{err}")),
+    };
+    let add = register_model_path(&state, &dest)?;
+    Ok(GgufDownloadResult {
+        file_name,
+        path: clean_path_string(&dest.to_string_lossy()),
+        bytes,
+        already_exists: add.already_exists,
+        entry: add.entry,
+    })
+}
+
+/// Download jobs created in this session with their latest progress snapshot.
+#[tauri::command]
+pub fn list_download_jobs() -> Vec<crate::download_jobs::DownloadJobSnapshot> {
+    crate::download_jobs::list_jobs()
+}
+
+/// Pause or resume the given active download jobs (keeps `.part`; resume continues with `-C -`).
+#[tauri::command]
+pub fn set_download_paused(ids: Vec<String>, paused: bool) -> Result<usize, String> {
+    crate::download_jobs::set_paused(&ids, paused)
+}
+
+/// Stop every active download (kills our download curl processes). With `delete_partials =
+/// true` the incomplete `.part` files are removed, otherwise they are kept for resuming later.
+#[tauri::command]
+pub async fn stop_all_downloads(delete_partials: bool) -> Result<usize, String> {
+    Ok(crate::download_jobs::stop_all(delete_partials).await)
+}
+
+/// Exit the app after the close-download flow has stopped downloads / decided about partials.
+/// The regular exit cleanup (firewall, llama-server processes, stats flush) still runs.
+#[tauri::command]
+pub fn exit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 /// Check which of the recorded archive names already exist in the Downloads folder.

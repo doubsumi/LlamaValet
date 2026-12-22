@@ -5,7 +5,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
-  ExternalLink,
+
   FilePlus2,
   FileStack,
   FolderOpen,
@@ -19,20 +19,20 @@ import { Button, Modal, cx } from "./ui";
 import { RecommendationCard } from "./RecommendationCard";
 import { CopyErrorButton } from "./CopyErrorButton";
 import { useToast } from "./toast";
-import { api, errText, type OnboardingStatus, type ServerCheck } from "../lib/api";
+import { api, errText, type CatalogModel, type OnboardingStatus, type ServerCheck } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import { approxSizeBytes, backendShortLabel, detectPlatformOs, downloadUrlFor, findCatalogModel, llamaBundleFor } from "../lib/recommendation";
+import { approxSizeBytes, backendShortLabel, detectPlatformOs, findCatalogModel, llamaBundleFor } from "../lib/recommendation";
 import {
   clearPendingLlamaDownload,
   readPendingLlamaDownload,
   savePendingLlamaDownload,
   type PendingLlamaDownload,
 } from "../lib/llamaDownload";
-import { useLlamaDownloadProgress } from "../lib/useLlamaDownloadProgress";
-import { LlamaDownloadProgressBar } from "./LlamaDownloadProgressBar";
+import { latestGroup, useDownloadJobs } from "../lib/useDownloadJobs";
+import { DownloadProgressPanel } from "./DownloadProgressPanel";
 import { useI18n } from "../lib/i18n";
 
-type Busy = null | "detect" | "find" | "server" | "model" | "dir" | "download" | "extract";
+type Busy = null | "detect" | "find" | "server" | "model" | "dir" | "download" | "extract" | "modelDownload";
 
 /**
  * M7 onboarding modal (GUI design principles §10): shown once the silent startup detection
@@ -72,7 +72,11 @@ export function OnboardingModal({
   const bundle = llamaBundleFor(status.llama_downloads, platform, lang, status.llama_variant);
   const hardware = status.hardware;
   const anyBusy = busy !== null;
-  const dlProgress = useLlamaDownloadProgress(busy === "download");
+  const allJobs = useDownloadJobs();
+  const llamaDownloadJobs = latestGroup(allJobs, (j) => j.kind === "llama");
+  const ggufDownloadJobs = recDefault
+    ? latestGroup(allJobs, (j) => j.kind === "gguf" && j.target === recDefault.key)
+    : [];
 
   const openLink = async (url: string, toastText: string) => {
     try {
@@ -145,6 +149,22 @@ export function OnboardingModal({
       await checkAssist(record);
     } catch (err) {
       setError(t("下载 llama-server 失败：{errText}", { errText: errText(err) }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const downloadModel = async (model: CatalogModel) => {
+    if (anyBusy) return;
+    setBusy("modelDownload");
+    setError(null);
+    try {
+      const res = await api.downloadGgufModel(model.key, lang);
+      void queryClient.invalidateQueries({ queryKey: ["models"] });
+      toast("success", t("已下载并登记模型「{name}」（{file}）", { name: model.display_name, file: res.file_name }));
+      await onRefresh();
+    } catch (err) {
+      setError(t("下载模型失败：{errText}", { errText: errText(err) }));
     } finally {
       setBusy(null);
     }
@@ -394,6 +414,7 @@ export function OnboardingModal({
             onOpenUrl={(url, toastText) => void openLink(url, toastText)}
             onUpdateConfig={() => void updateRecommendation()}
             updatingConfig={updatingConfig}
+            onDownloaded={() => void onRefresh()}
           />
         ) : (
           <>
@@ -540,8 +561,8 @@ export function OnboardingModal({
               )}
             </>
           )}
-          {busy === "download" && (
-            <LlamaDownloadProgressBar progress={dlProgress} className="mt-3" />
+          {busy === "download" && llamaDownloadJobs.length > 0 && (
+            <DownloadProgressPanel jobs={llamaDownloadJobs} className="mt-3" />
           )}
         </StepCard>
 
@@ -575,6 +596,7 @@ export function OnboardingModal({
                 onOpenUrl={(url, toastText) => void openLink(url, toastText)}
                 onUpdateConfig={() => void updateRecommendation()}
                 updatingConfig={updatingConfig}
+                onDownloaded={() => void onRefresh()}
                 className="mt-3"
               />
 
@@ -583,21 +605,14 @@ export function OnboardingModal({
                   <Button
                     variant="primary"
                     size="sm"
-                    icon={<ExternalLink className="h-3.5 w-3.5" />}
-                    data-tooltip={t("点击后由默认浏览器直接下载 GGUF 文件（约 {formatBytes}）", {
+                    icon={busy === "modelDownload" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                    disabled={anyBusy}
+                    data-tooltip={t("点击后由应用直接下载推荐 GGUF 到系统下载目录并自动登记（约 {formatBytes}）", {
                       formatBytes: formatBytes(approxSizeBytes(recDefault)),
                     })}
-                    onClick={() =>
-                      void openLink(
-                        downloadUrlFor(recDefault, lang),
-                        t("已在浏览器开始下载 {name}（约 {formatBytes}）", {
-                          name: recDefault.display_name,
-                          formatBytes: formatBytes(approxSizeBytes(recDefault)),
-                        }),
-                      )
-                    }
+                    onClick={() => void downloadModel(recDefault)}
                   >
-                    {t("下载推荐 GGUF")}</Button>
+                    {busy === "modelDownload" ? t("正在下载 GGUF…") : t("下载推荐 GGUF")}</Button>
                 )}
                 <Button
                   variant="secondary"
@@ -618,8 +633,11 @@ export function OnboardingModal({
                 >
                   {t("选择模型目录…")}</Button>
               </div>
+              {busy === "modelDownload" && ggufDownloadJobs.length > 0 && (
+                <DownloadProgressPanel jobs={ggufDownloadJobs} className="mt-3" />
+              )}
               <p className="mt-2.5 text-[11.5px] leading-5 text-slate-500">
-                {t("下载完成后点「选择 GGUF 文件…」，或放进任意目录后点「选择模型目录…」。")}</p>
+                {t("下载完成后会自动登记到模型库；也可以点「选择 GGUF 文件…」或「选择模型目录…」手动添加。")}</p>
             </>
           )}
         </StepCard>

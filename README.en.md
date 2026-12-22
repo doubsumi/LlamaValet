@@ -36,6 +36,8 @@ LlamaValet is a Windows desktop tool for managing local LLMs and routing inferen
 - **Agent integration**: `/api/agent/config` discovery endpoint plus a one-click copyable agent setup prompt, compatible with Cline, Continue, Cursor, OpenWebUI, Cherry Studio and more.
 - **Live monitoring**: the Dashboard shows the active instance, generation speed, context progress, token counters and CPU / memory / GPU usage; the Sessions page provides per-request metrics and raw metric data.
 - **LAN access (optional)**: expose the proxy on your LAN and manage the Windows Firewall rule automatically (one UAC prompt); binds `127.0.0.1` only by default.
+- **Download manager**: both `llama-server` and recommended GGUF models download in-app (GGUF is registered in the model library automatically when finished). The progress panel shows percentage, downloaded / total size and live network speed, with one-click copy of the download link and manual pause / resume (resumes from the `.part` file). Closing the window while downloads are running asks whether to minimize and keep downloading in the background, or stop downloads and exit (then keep or delete the incomplete files).
+- **Model switching**: clicking a model card in the Dashboard model library opens a confirmation dialog; confirming stops the current instance and switches directly to that model.
 - **Personalization**: Chinese / English UI (follows the system language on first launch), light / dark themes, custom background image with opacity control.
 - **Log & storage management**: delete old logs, and review every directory and size the app occupies in Settings.
 - **Clean uninstall**: choose whether to keep or delete user data on uninstall; deleting also removes `%APPDATA%\llama-valet`, the WebView2 user data and firewall rules.
@@ -63,7 +65,7 @@ Application data lives in `%APPDATA%\llama-valet\`, regardless of how you instal
 ## Quick start
 
 1. **Get the inference engine**: the onboarding window opens on first launch. Click "Download llama-server" to download the build matching your OS, UI language and GPU directly into your Downloads folder (CUDA builds fetch two archives: the main archive and the DLLs archive); extract them into the same folder and click "Auto-find". If the archives are downloaded but not yet extracted, onboarding offers assisted extraction.
-2. **Get a model**: pick the GGUF model recommended for your hardware and click "Download recommended GGUF"; when the download finishes click "Choose GGUF file…", or drop the file into any folder and click "Choose model folder…" to scan and register it.
+2. **Get a model**: pick the GGUF model recommended for your hardware and click "Download recommended GGUF" — it downloads in-app and registers automatically; the progress panel lets you pause / resume and copy the download link. You can also click "Choose GGUF file…", or drop a file into any folder and click "Choose model folder…" to scan and register it manually.
 3. **Start using it**: go back to the Dashboard and start the model. Once the proxy is ready, copy the "Agent setup prompt" and send it to Cline / Cursor / Continue — the wiring details are all inside the prompt.
 
 The local proxy defaults to `http://127.0.0.1:18080/v1` (editable in Settings).
