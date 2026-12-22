@@ -82,6 +82,12 @@ pub struct ScannedModel {
     pub is_moe: bool,
     /// GGUF `{arch}.expert_count` when declared.
     pub expert_count: Option<u32>,
+    /// GGUF `{arch}.block_count`.
+    pub block_count: Option<u32>,
+    /// GGUF `{arch}.context_length`.
+    pub native_context: Option<u32>,
+    /// Estimated f16 KV cache bytes per token from GGUF attention metadata.
+    pub kv_bytes_per_token: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -338,6 +344,9 @@ pub fn group_files(files: &[(PathBuf, u64)]) -> Vec<ScannedModel> {
                 architecture: meta.as_ref().and_then(|m| m.architecture.clone()),
                 is_moe: meta.as_ref().map(|m| m.is_moe()).unwrap_or(false),
                 expert_count: meta.as_ref().and_then(|m| m.expert_count),
+                block_count: meta.as_ref().and_then(|m| m.block_count),
+                native_context: meta.as_ref().and_then(|m| m.context_length),
+                kv_bytes_per_token: meta.as_ref().and_then(|m| m.kv_bytes_per_token()),
             })
         })
         .collect();
@@ -422,6 +431,9 @@ pub fn merge_scanned_with_vram(
             model.architecture = item.architecture;
             model.is_moe = item.is_moe;
             model.expert_count = item.expert_count;
+            model.block_count = item.block_count;
+            model.native_context = item.native_context;
+            model.kv_bytes_per_token = item.kv_bytes_per_token;
             if meta_changed {
                 crate::models::apply_moe_defaults(model, vram_total_bytes);
             }
@@ -436,9 +448,13 @@ pub fn merge_scanned_with_vram(
                 item.size_bytes,
                 config,
             );
+            entry.quantization = item.quantization;
             entry.architecture = item.architecture;
             entry.is_moe = item.is_moe;
             entry.expert_count = item.expert_count;
+            entry.block_count = item.block_count;
+            entry.native_context = item.native_context;
+            entry.kv_bytes_per_token = item.kv_bytes_per_token;
             crate::models::apply_moe_defaults(&mut entry, vram_total_bytes);
             let idx = existing.len();
             by_primary.insert(key, idx);
@@ -693,6 +709,7 @@ mod tests {
             architecture: Some("qwen4exp".into()),
             is_moe: true,
             expert_count: Some(256),
+            ..Default::default()
         }];
         let outcome = merge_scanned_with_vram(&mut existing, scanned, &Config::default(), Some(16 * GIB));
         assert_eq!(outcome.added, 1);
@@ -713,6 +730,7 @@ mod tests {
             architecture: Some("gpt-oss".into()),
             is_moe: true,
             expert_count: Some(32),
+            ..Default::default()
         };
         let outcome = merge_scanned_with_vram(&mut existing, vec![small], &Config::default(), Some(16 * GIB));
         assert_eq!(outcome.added, 1);

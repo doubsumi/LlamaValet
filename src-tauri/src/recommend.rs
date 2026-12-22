@@ -1052,7 +1052,7 @@ mod tests {
         }
         for m in &c.catalog {
             assert_eq!(m.quant, "Q4_K_M");
-            assert_eq!(m.default_context, 4096);
+            assert_eq!(m.default_context, 32768);
             assert!(m.download_url_zh.starts_with("https://"));
             assert!(m.download_url_en.starts_with("https://"));
         }

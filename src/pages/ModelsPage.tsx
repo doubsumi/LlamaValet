@@ -582,10 +582,10 @@ function ModelRow({
         </button>
         <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
           <span
-            data-tooltip={t("上下文长度 --ctx-size")}
+            data-tooltip={model.ctx_size_auto ? `${t("自动上下文长度（推荐）")} · ${t("根据模型原生上下文、KV 缓存估算与当前可用显存/内存自动选择，兼顾主流 Agent 需求与资源安全")}` : t("上下文长度 --ctx-size")}
             className="cursor-default rounded-md bg-slate-100 px-1.5 py-0.5 font-mono tabular-nums transition-colors hover:bg-slate-200/80"
           >
-            ctx {model.ctx_size}
+            ctx {model.ctx_size}{model.ctx_size_auto ? ` · ${t("自动")}` : ""}
           </span>
           <span
             data-tooltip={

@@ -170,6 +170,30 @@ pub fn safe_archive_name(name: &str) -> Result<String, String> {
     safe_download_name(name, &[".zip"])
 }
 
+/// Choose a destination for a new download. When `file_name` already exists in `dir`, reuse is
+/// unsafe (the file may belong to another model or an older version), so append ` (2)`, ` (3)`, …
+/// to force a fresh download instead of overwriting or registering the existing file.
+pub fn unique_download_path(dir: &Path, file_name: &str) -> (String, PathBuf) {
+    let first = dir.join(file_name);
+    if !first.exists() {
+        return (file_name.to_string(), first);
+    }
+    let (stem, ext) = match file_name.rfind('.') {
+        Some(idx) if idx > 0 => (&file_name[..idx], &file_name[idx..]),
+        _ => (file_name, ""),
+    };
+    for n in 2..10_000 {
+        let candidate = format!("{stem} ({n}){ext}");
+        let path = dir.join(&candidate);
+        if !path.exists() {
+            return (candidate, path);
+        }
+    }
+    let candidate = format!("{stem} ({}){ext}", uuid::Uuid::new_v4());
+    let path = dir.join(&candidate);
+    (candidate, path)
+}
+
 /// Status of one expected archive inside the downloads folder.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LlamaArchiveStatus {
@@ -549,6 +573,15 @@ pub async fn download_file(
     ctx: Option<Arc<dyn DownloadCtx>>,
 ) -> Result<(u64, String), String> {
     if let Ok(meta) = fs::metadata(dest) {
+        if kind == DownloadKind::Gguf {
+            // Never treat an existing GGUF as this download: it could be a different model or an
+            // older version with the same file name. Callers pick a unique path up front; this is
+            // a final guard against races / future callers.
+            return Err(format!(
+                "目标文件已存在，拒绝复用或覆盖：{}",
+                dest.display()
+            ));
+        }
         if meta.is_file() && valid_download(kind, dest) {
             if let Some(c) = &ctx {
                 c.progress(meta.len(), Some(meta.len()), 0.0, "");
@@ -813,6 +846,24 @@ mod tests {
         assert_eq!(safe_download_name("model.gguf", &[".gguf"]).unwrap(), "model.gguf");
         assert!(safe_download_name("model.gguf", &[".zip"]).is_err());
         assert!(safe_download_name("../model.gguf", &[".gguf"]).is_err());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn unique_download_path_avoids_existing_files() {
+        let tmp = std::env::temp_dir().join(format!("llamavalet-unique-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&tmp).unwrap();
+        let (name, path) = unique_download_path(&tmp, "model-Q4_K_M.gguf");
+        assert_eq!(name, "model-Q4_K_M.gguf");
+        assert_eq!(path, tmp.join("model-Q4_K_M.gguf"));
+
+        fs::write(tmp.join("model-Q4_K_M.gguf"), b"existing").unwrap();
+        let (name2, path2) = unique_download_path(&tmp, "model-Q4_K_M.gguf");
+        assert_eq!(name2, "model-Q4_K_M (2).gguf");
+        assert_eq!(path2, tmp.join("model-Q4_K_M (2).gguf"));
+        fs::write(&path2, b"existing too").unwrap();
+        let (name3, _) = unique_download_path(&tmp, "model-Q4_K_M.gguf");
+        assert_eq!(name3, "model-Q4_K_M (3).gguf");
         let _ = fs::remove_dir_all(&tmp);
     }
 

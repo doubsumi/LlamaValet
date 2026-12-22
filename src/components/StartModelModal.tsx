@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Copy, Cpu, ExternalLink, FolderOpen, Play, Rocket, RotateCcw } from "lucide-react";
 import { LogConsole } from "./LogConsole";
 import { CopyErrorButton } from "./CopyErrorButton";
-import { Badge, Button, Field, Modal, cx, inputClass } from "./ui";
+import { Badge, Button, Field, Modal, Switch, cx, inputClass } from "./ui";
+import { ContextBudgetHint } from "./ContextBudgetHint";
 import { useToast } from "./toast";
-import { api, errText, type Config, type ModelEntry, type StartFailure } from "../lib/api";
+import { api, errText, type Config, type ContextPlanParams, type ModelEntry, type StartFailure } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 import { formatBytes, parseArgs } from "../lib/format";
 import { usePageLive } from "../lib/usePageLive";
@@ -52,6 +53,7 @@ export function StartModelModal({
   const [alias, setAlias] = useState("");
   const [timeoutSec, setTimeoutSec] = useState("120");
   const [ctxSize, setCtxSize] = useState("4096");
+  const [ctxAuto, setCtxAuto] = useState(true);
   const [nPredict, setNPredict] = useState("-1");
   const [nGpuLayers, setNGpuLayers] = useState("999");
   const [extraArgs, setExtraArgs] = useState("");
@@ -70,6 +72,7 @@ export function StartModelModal({
     setAlias(model.name);
     setTimeoutSec(String(config?.default_start_timeout_sec ?? 120));
     setCtxSize(String(model.ctx_size));
+    setCtxAuto(model.ctx_size_auto ?? false);
     setNPredict(String(model.n_predict));
     setNGpuLayers(String(model.n_gpu_layers));
     setExtraArgs(model.extra_args.join(" "));
@@ -118,6 +121,31 @@ export function StartModelModal({
     return () => window.clearInterval(timer);
   }, [phase]);
 
+  const planParams = useMemo<ContextPlanParams | null>(() => {
+    if (!model) return null;
+    const args = parseArgs(extraArgs);
+    if (args.some((a) => /[\u0000-\u001F\u007F-\u009F]/.test(a))) return null;
+    if (args.reduce((n, a) => n + Array.from(a).length, 0) > 4096) return null;
+    const params: ContextPlanParams = { ctx_size_auto: ctxAuto, extra_args: args };
+    const ngl = parseIntStrict(nGpuLayers);
+    if (ngl !== null && ngl >= -1 && ngl <= 99_999) params.n_gpu_layers = ngl;
+    if (!ctxAuto) {
+      const ctx = parseIntStrict(ctxSize);
+      if (ctx === null || ctx < 128 || ctx > 4_194_304) return null;
+      params.ctx_size = ctx;
+    }
+    return params;
+  }, [model, ctxAuto, ctxSize, nGpuLayers, extraArgs]);
+
+  const planQuery = useQuery({
+    queryKey: ["contextPlan", model?.id ?? "", planParams, "start"],
+    queryFn: () => api.getContextPlan(model!.id, planParams!),
+    enabled: model !== null && planParams !== null && phase !== "starting",
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+
   if (!model) return null;
 
   const starting = phase === "starting";
@@ -132,14 +160,14 @@ export function StartModelModal({
     const timeout = parseIntStrict(timeoutSec);
     if (timeout === null || timeout < 1 || timeout > 3600) next.timeout = t("启动超时需在 1-3600 秒之间");
     const ctx = parseIntStrict(ctxSize);
-    if (ctx === null || ctx < 128 || ctx > 4_194_304) next.ctx = t("需在 128-4194304 之间");
+    if (!ctxAuto && (ctx === null || ctx < 128 || ctx > 4_194_304)) next.ctx = t("需在 128-4194304 之间");
     const np = parseIntStrict(nPredict);
     if (np === null || np < -1) next.nPredict = t("-1 表示不限制，或填写非负整数");
     const ngl = parseIntStrict(nGpuLayers);
     if (ngl === null || ngl < -1 || ngl > 99_999) next.nGpuLayers = t("需在 -1-99999 之间");
     setErrors(next);
     if (Object.keys(next).length > 0) return { ok: false };
-    return { ok: true, values: { timeout: timeout!, ctx: ctx!, np: np!, ngl: ngl! } };
+    return { ok: true, values: { timeout: timeout!, ctx: ctxAuto ? model.ctx_size : ctx!, np: np!, ngl: ngl! } };
   };
 
   const handleStart = async () => {
@@ -158,7 +186,7 @@ export function StartModelModal({
       const result = await api.startModel(model.id, {
         alias: alias.trim() || undefined,
         timeout_sec: checked.values.timeout,
-        ctx_size: checked.values.ctx,
+        ...(ctxAuto ? {} : { ctx_size: checked.values.ctx }),
         n_predict: checked.values.np,
         n_gpu_layers: checked.values.ngl,
         extra_args: parseArgs(extraArgs),
@@ -307,13 +335,17 @@ export function StartModelModal({
               }}
             />
           </Field>
-          <Field label={t("上下文长度 --ctx-size")} error={errors.ctx} hint={t("128-4194304，越大占用显存/内存越多")}>
+          <Field
+            label={t("上下文长度 --ctx-size")}
+            error={errors.ctx}
+            hint={ctxAuto ? t("自动模式：按模型原生上下文与当前可用显存/内存选择") : t("手动输入上下文长度；关闭自动后可设置，建议至少 32768 以适配主流 Agent")}
+          >
             <input
-              className={cx(inputClass, "font-mono tabular-nums", errors.ctx && "border-rose-300 focus:border-rose-400 focus:ring-rose-500/20")}
+              className={cx(inputClass, "font-mono tabular-nums", errors.ctx && "border-rose-300 focus:border-rose-400 focus:ring-rose-500/20", ctxAuto && "disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500")}
               type="number"
               min={128}
-              value={ctxSize}
-              disabled={starting}
+              value={ctxAuto ? String(planQuery.data?.ctx_size ?? model.ctx_size) : ctxSize}
+              disabled={starting || ctxAuto}
               onChange={(e) => {
                 setCtxSize(e.target.value);
                 setErrors((prev) => ({ ...prev, ctx: undefined }));
@@ -356,6 +388,29 @@ export function StartModelModal({
           </Field>
         </div>
 
+        <div className="mt-5 flex items-center justify-between gap-4 rounded-xl border border-slate-200 px-4 py-3">
+          <div className="min-w-0">
+            <div className="text-[13px] font-medium text-slate-700">{t("自动上下文长度（推荐）")}</div>
+            <div className="mt-0.5 text-[11.5px] leading-5 text-slate-500">
+              {t("根据模型原生上下文、KV 缓存估算与当前可用显存/内存自动选择，兼顾主流 Agent 需求与资源安全")}
+            </div>
+          </div>
+          <Switch
+            checked={ctxAuto}
+            onChange={(next) => {
+              if (!next && planQuery.data) setCtxSize(String(planQuery.data.ctx_size));
+              setCtxAuto(next);
+            }}
+            label={t("自动上下文长度（推荐）")}
+          />
+        </div>
+        {planQuery.data && <ContextBudgetHint plan={planQuery.data} />}
+        {planQuery.error && (
+          <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[12px] text-rose-700">
+            {errText(planQuery.error)}
+          </div>
+        )}
+
         <div className="mt-5">
           <Field
             label={t("自定义参数（extra_args）")}
@@ -373,7 +428,8 @@ export function StartModelModal({
         </div>
 
         <p className="mt-4 text-[11.5px] leading-5 text-slate-400">
-          {t("以上参数仅对本次启动生效，不会修改模型登记的默认值；要保存默认值请使用行内的「编辑参数」。")}</p>
+          {t("以上参数仅对本次启动生效，不会修改模型登记的默认值；要保存默认值请使用行内的「编辑参数」。")}
+          {ctxAuto && ` ${t("仅本次启动覆盖；切换自动只会影响本次启动，不会修改模型默认值")}`}</p>
 
         {/* Starting indicator */}
         {starting && (
@@ -414,7 +470,7 @@ export function StartModelModal({
                   extra={{
                     模型: model?.name ?? "",
                     主文件: model?.primary_file ?? "",
-                    上下文: model?.ctx_size,
+                    上下文: ctxAuto ? planQuery.data?.ctx_size ?? model?.ctx_size : parseIntStrict(ctxSize) ?? model?.ctx_size,
                   }}
                 />
               </div>

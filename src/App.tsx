@@ -9,6 +9,7 @@ import { TitleBar } from "./components/TitleBar";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { AppSettingsModal } from "./components/AppSettingsModal";
 import { CloseDownloadModal, type CloseDownloadStage } from "./components/CloseDownloadModal";
+import { DownloadDock } from "./components/DownloadDock";
 import { Dashboard } from "./pages/Dashboard";
 import { ModelsPage } from "./pages/ModelsPage";
 import { SessionsPage } from "./pages/SessionsPage";
@@ -37,6 +38,10 @@ function Shell() {
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   // Manual open from the Configuration page (shows the guide even after "Later").
   const [guideOpen, setGuideOpen] = useState(false);
+  // Onboarding modal hidden (not unmounted) because it was closed while a download was running;
+  // a bottom-right DownloadDock keeps showing progress and restores the modal on click.
+  const [guideHidden, setGuideHidden] = useState(false);
+
   // True when the guidance modal was open and everything just became ready: keep it open
   // to show the success banner + "开始使用" button instead of closing abruptly.
   const [onboardingJustReady, setOnboardingJustReady] = useState(false);
@@ -174,18 +179,32 @@ function Shell() {
   };
 
   const openGuide = useCallback(async () => {
+    setGuideHidden(false);
     setGuideOpen(true);
     setOnboardingDismissed(false);
     await refreshOnboarding();
   }, [refreshOnboarding]);
 
   const showOnboarding = Boolean(
-    onboarding && (guideOpen || (!onboardingDismissed && (onboarding.needs_setup || onboardingJustReady))),
+    onboarding &&
+      !guideHidden &&
+      (guideOpen || (!onboardingDismissed && (onboarding.needs_setup || onboardingJustReady))),
   );
-  const closeOnboarding = () => {
+  // Incomplete onboarding (no llama-server environment or no GGUF models) keeps the bottom-right
+  // dock visible even after closing the modal, so the user can always reopen the guide.
+  const setupIncomplete = Boolean(onboarding?.needs_setup);
+  const showDock = !showOnboarding && (guideHidden || setupIncomplete);
+  const closeOnboarding = (downloading = false) => {
+    // Closing the guide while a download is running keeps the modal mounted but hidden, so the
+    // download continues silently and the exact state can be restored from the bottom-right dock.
+    if (downloading || activeDownloadRef.current.length > 0) {
+      setGuideHidden(true);
+      return;
+    }
     setGuideOpen(false);
     setOnboardingDismissed(true);
     setOnboardingJustReady(false);
+    setGuideHidden(false);
   };
 
   return (
@@ -237,11 +256,20 @@ function Shell() {
           </main>
         </div>
       </div>
-      {showOnboarding && onboarding && (
-        <OnboardingModal
-          status={onboarding}
-          onRefresh={refreshOnboarding}
-          onClose={closeOnboarding}
+      {onboarding && (showOnboarding || guideHidden) && (
+        <div className={showOnboarding ? "" : "hidden"}>
+          <OnboardingModal
+            status={onboarding}
+            onRefresh={refreshOnboarding}
+            onClose={closeOnboarding}
+          />
+        </div>
+      )}
+      {showDock && (
+        <DownloadDock
+          jobs={downloadJobs}
+          setupIncomplete={setupIncomplete}
+          onRestore={() => void openGuide()}
         />
       )}
       <AppSettingsModal

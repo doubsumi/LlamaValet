@@ -1,7 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { FileStack, Info, PencilLine, Save } from "lucide-react";
 import { Badge, Button, Field, Modal, Switch, cx, inputClass } from "./ui";
-import { api, errText, type ModelEntry, type ModelPatch } from "../lib/api";
+import { api, errText, type ContextPlanParams, type ModelEntry, type ModelPatch } from "../lib/api";
+import { ContextBudgetHint } from "./ContextBudgetHint";
 import { formatBytes, parseArgs, splitPath } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 
@@ -17,6 +19,7 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
   const [name, setName] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [ctxSize, setCtxSize] = useState("");
+  const [ctxAuto, setCtxAuto] = useState(true);
   const [nPredict, setNPredict] = useState("");
   const [nGpuLayers, setNGpuLayers] = useState("");
   const [extraArgs, setExtraArgs] = useState("");
@@ -33,6 +36,7 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
     setName(model.name);
     setDisplayName(model.display_name ?? "");
     setCtxSize(String(model.ctx_size));
+    setCtxAuto(model.ctx_size_auto ?? false);
     setNPredict(String(model.n_predict));
     setNGpuLayers(String(model.n_gpu_layers));
     setExtraArgs(model.extra_args.join(" "));
@@ -45,6 +49,31 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
     setSaving(false);
   }, [model]);
 
+  const planParams = useMemo<ContextPlanParams | null>(() => {
+    if (!model) return null;
+    const args = parseArgs(extraArgs);
+    if (args.some((a) => /[\u0000-\u001F\u007F-\u009F]/.test(a))) return null;
+    if (args.reduce((n, a) => n + Array.from(a).length, 0) > 4096) return null;
+    const params: ContextPlanParams = { ctx_size_auto: ctxAuto, extra_args: args };
+    const ngl = Number(nGpuLayers);
+    if (Number.isInteger(ngl) && ngl >= -1 && ngl <= 99_999) params.n_gpu_layers = ngl;
+    if (!ctxAuto) {
+      const ctx = Number(ctxSize);
+      if (!Number.isInteger(ctx) || ctx < 128 || ctx > 4_194_304) return null;
+      params.ctx_size = ctx;
+    }
+    return params;
+  }, [model, ctxAuto, ctxSize, nGpuLayers, extraArgs]);
+
+  const planQuery = useQuery({
+    queryKey: ["contextPlan", model?.id ?? "", planParams],
+    queryFn: () => api.getContextPlan(model!.id, planParams!),
+    enabled: open && planParams !== null,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+
   if (!model) return null;
 
   const primary = splitPath(model.primary_file);
@@ -53,18 +82,25 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
     const trimmed = name.trim();
     if (!trimmed) return t("模型名称不能为空");
     const ctx = Number(ctxSize);
-    if (!Number.isInteger(ctx) || ctx < 128 || ctx > 4_194_304) return t("上下文长度需为 128-4194304 之间的整数");
+    if (!ctxAuto && (!Number.isInteger(ctx) || ctx < 128 || ctx > 4_194_304)) return t("上下文长度需为 128-4194304 之间的整数");
     const np = Number(nPredict);
     if (!Number.isInteger(np) || np < -1) return t("n_predict 需为 -1（不限制）或非负整数");
     const ngl = Number(nGpuLayers);
     if (!Number.isInteger(ngl) || ngl < -1 || ngl > 99_999) return t("GPU 层数需为 -1-99999 之间的整数");
+    const extraArgsList = parseArgs(extraArgs);
+    if (extraArgsList.some((a) => /[\u0000-\u001F\u007F-\u009F]/.test(a))) {
+      return t("自定义参数不能包含控制字符");
+    }
+    if (extraArgsList.reduce((n, a) => n + Array.from(a).length, 0) > 4096) {
+      return t("自定义参数总长度不能超过 4096 个字符");
+    }
     return {
       name: trimmed,
       display_name: displayName.trim(),
-      ctx_size: ctx,
+      ...(ctxAuto ? { ctx_size_auto: true } : { ctx_size: ctx, ctx_size_auto: false }),
       n_predict: np,
       n_gpu_layers: ngl,
-      extra_args: parseArgs(extraArgs),
+      extra_args: extraArgsList,
       supports_tools: supportsTools,
       supports_chat: supportsChat,
       supports_completion: supportsCompletion,
@@ -133,7 +169,7 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-2">
-        <Field label={t("模型名称")} hint={t("唯一标识，也是 Agent 请求中 model 字段使用的名称")}>
+        <Field label={t("模型名称")} hint={t("唯一标识，也是 Agent 请求中 model 字段使用的名称；量化与参数规模始终依据模型文件名，不随名称修改")}>
           <input
             className={inputClass}
             value={name}
@@ -155,12 +191,16 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-x-5 gap-y-5 sm:grid-cols-3">
-        <Field label={t("上下文长度 --ctx-size")}>
+        <Field
+          label={t("上下文长度 --ctx-size")}
+          hint={ctxAuto ? t("自动模式：按模型原生上下文与当前可用显存/内存选择") : t("手动输入上下文长度；关闭自动后可设置，建议至少 32768 以适配主流 Agent")}
+        >
           <input
-            className={cx(inputClass, "font-mono tabular-nums")}
+            className={cx(inputClass, "font-mono tabular-nums disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-500")}
             type="number"
             min={128}
-            value={ctxSize}
+            disabled={ctxAuto}
+            value={ctxAuto ? String(planQuery.data?.ctx_size ?? model.ctx_size) : ctxSize}
             onChange={(e) => setCtxSize(e.target.value)}
           />
         </Field>
@@ -186,6 +226,24 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
           />
         </Field>
       </div>
+
+      <div className="mt-5 rounded-xl border border-slate-200">
+        <ToggleRow
+          label={t("自动上下文长度（推荐）")}
+          desc={t("根据模型原生上下文、KV 缓存估算与当前可用显存/内存自动选择，兼顾主流 Agent 需求与资源安全")}
+          checked={ctxAuto}
+          onChange={(next) => {
+            if (!next && planQuery.data) setCtxSize(String(planQuery.data.ctx_size));
+            setCtxAuto(next);
+          }}
+        />
+      </div>
+      {planQuery.data && <ContextBudgetHint plan={planQuery.data} className="mt-3" />}
+      {planQuery.error && (
+        <div className="mt-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-[12px] text-rose-700">
+          {errText(planQuery.error)}
+        </div>
+      )}
 
       <div className="mt-5">
         <Field
@@ -235,7 +293,7 @@ export function ModelEditModal({ model, onClose, onSaved }: Props) {
           />
           <ToggleRow
             label={t("支持 Embeddings")}
-            desc={t("supports_embeddings：允许 /v1/embeddings 请求（如 bge / nomic 等嵌入模型）")}
+            desc={t("supports_embeddings：允许 /v1/embeddings 请求，启动时自动附加 --embedding 进入嵌入模式（如 bge / nomic 等嵌入模型；嵌入模式下不支持对话生成）")}
             checked={supportsEmbeddings}
             onChange={setSupportsEmbeddings}
           />

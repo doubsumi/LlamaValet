@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod config;
+pub mod context;
 pub mod finder;
 pub mod firewall;
 pub mod gguf;
@@ -80,6 +81,7 @@ pub fn run() {
             commands::get_recommendation_config_info,
             commands::update_model_recommendation,
             commands::list_models,
+            commands::get_context_plan,
             commands::scan_models,
             commands::add_model_file,
             commands::update_model,

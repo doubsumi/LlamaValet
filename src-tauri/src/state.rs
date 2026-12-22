@@ -304,18 +304,43 @@ fn normalize_model_paths(mut model: ModelEntry) -> ModelEntry {
 
 /// Refresh GGUF metadata (architecture / MoE flags) for legacy entries and apply the
 /// "large MoE model → `--n-cpu-moe`" default rule. Returns the models and whether anything changed.
+/// Old factory default context length; entries without `ctx_size_auto` still at this value
+/// are migrated to automatic hardware-aware context sizing.
+const LEGACY_DEFAULT_CTX_SIZE: u32 = 4096;
+
 fn hydrate_models(input: Vec<ModelEntry>) -> (Vec<ModelEntry>, bool) {
     let mut models: Vec<ModelEntry> = input.into_iter().map(normalize_model_paths).collect();
     let mut dirty = false;
 
     for model in &mut models {
-        if model.architecture.is_none() {
+        // Migration: legacy entries had no `ctx_size_auto`. Factory-default 4096 entries switch
+        // to auto sizing; custom values (anything else) stay manual.
+        if model.ctx_size_auto.is_none() {
+            model.ctx_size_auto = Some(model.ctx_size == LEGACY_DEFAULT_CTX_SIZE);
+            dirty = true;
+        }
+        let needs_meta = model.architecture.is_none()
+            || model.native_context.is_none()
+            || model.block_count.is_none()
+            || model.kv_bytes_per_token.is_none();
+        if needs_meta {
             let path = Path::new(&model.primary_file);
             if path.is_file() {
                 if let Some(meta) = crate::gguf::read_meta(path) {
-                    model.architecture = meta.architecture.clone();
-                    model.is_moe = meta.is_moe();
-                    model.expert_count = meta.expert_count;
+                    if model.architecture.is_none() {
+                        model.architecture = meta.architecture.clone();
+                        model.is_moe = meta.is_moe();
+                        model.expert_count = meta.expert_count;
+                    }
+                    if model.block_count.is_none() {
+                        model.block_count = meta.block_count;
+                    }
+                    if model.native_context.is_none() {
+                        model.native_context = meta.context_length;
+                    }
+                    if model.kv_bytes_per_token.is_none() {
+                        model.kv_bytes_per_token = meta.kv_bytes_per_token();
+                    }
                     dirty = true;
                 }
             }
@@ -339,4 +364,32 @@ fn hydrate_models(input: Vec<ModelEntry>) -> (Vec<ModelEntry>, bool) {
 /// Whether `path` is an existing regular file.
 pub fn is_file(path: &Path) -> bool {
     path.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn dummy(name: &str, ctx: u32) -> ModelEntry {
+        let cfg = Config::default();
+        let mut m = ModelEntry::from_files(
+            name.into(),
+            format!("Z:/missing/{name}.gguf"),
+            vec![format!("Z:/missing/{name}.gguf")],
+            1024,
+            &cfg,
+        );
+        m.ctx_size = ctx;
+        m.ctx_size_auto = None;
+        m
+    }
+
+    #[test]
+    fn hydrate_migrates_legacy_context_mode() {
+        let (models, dirty) = hydrate_models(vec![dummy("legacy", 4096), dummy("custom", 8192)]);
+        assert!(dirty);
+        assert_eq!(models[0].ctx_size_auto, Some(true));
+        assert_eq!(models[1].ctx_size_auto, Some(false));
+    }
 }

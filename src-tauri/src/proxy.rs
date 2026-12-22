@@ -599,11 +599,18 @@ async fn handle_health(ctx: &ProxyCtx) -> Response {
 fn agent_config_document(ctx: &ProxyCtx) -> Value {
     let state = &ctx.state;
     let config = state.config().clone();
-    let models = state.models().clone();
-    let active_name = state
+    let raw_models = state.models().clone();
+    let active = state
         .active()
-        .filter(|i| i.state == InstanceState::Running || i.state == InstanceState::Starting)
-        .map(|i| i.model_name);
+        .filter(|i| i.state == InstanceState::Running || i.state == InstanceState::Starting);
+    let active_name = active.as_ref().map(|i| i.model_name.clone());
+    let active_ctx = active.as_ref().map(|i| (i.model_id.clone(), i.ctx_size));
+    let mem = crate::context::MemorySnapshot::current(state);
+    let models = crate::context::enrich_for_display(
+        &raw_models,
+        mem,
+        active_ctx.as_ref().map(|(id, ctx)| (id.as_str(), *ctx)),
+    );
     let lan_base_url = if config.lan_access_enabled {
         lan_ip().map(|ip| format!("http://{ip}:{}/v1", ctx.port))
     } else {

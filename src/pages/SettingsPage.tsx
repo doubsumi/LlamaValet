@@ -1074,7 +1074,11 @@ export function SettingsPage({
           desc={t("新登记模型时的默认参数，以及手动启动与代理自动切换时的超时设置。单个模型可在「编辑参数」中覆盖。")}
         >
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <Field label={t("默认上下文长度 ctx_size")} error={errors.ctx}>
+            <Field
+              label={t("默认上下文长度 ctx_size")}
+              error={errors.ctx}
+              hint={t("新登记模型默认启用自动上下文；该值仅在自动模式关闭或无法估算时作为回退（建议至少 32768 以适配主流 Agent）")}
+            >
               <input
                 className={cx(inputClass, "font-mono tabular-nums", errors.ctx && "border-rose-300")}
                 type="number"

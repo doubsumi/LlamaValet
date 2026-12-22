@@ -15,6 +15,8 @@ fn default_true() -> bool {
 pub const AUTO_N_GPU_LAYERS: i64 = -1;
 /// `--n-cpu-moe 999` keeps the MoE expert weights of every layer on CPU.
 pub const CPU_MOE_ALL_LAYERS: u32 = 999;
+/// Maximum total length (in characters) accepted for custom launch arguments.
+pub const MAX_EXTRA_ARGS_CHARS: usize = 4096;
 
 /// Model entry persisted in `models.json` (design doc §5.2, extended with agent-config flags from §7.2).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -37,6 +39,19 @@ pub struct ModelEntry {
     #[serde(default)]
     pub expert_count: Option<u32>,
     pub ctx_size: u32,
+    /// When true, the launch context is auto-sized from model metadata + current free VRAM/RAM.
+    /// `ctx_size` then stores the last resolved/fallback value (and is used when auto is off).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ctx_size_auto: Option<bool>,
+    /// GGUF `{arch}.context_length` (training context cap, disk-derived).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_context: Option<u32>,
+    /// GGUF `{arch}.block_count` (disk-derived; used to estimate partial GPU offload).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub block_count: Option<u32>,
+    /// Estimated f16 KV-cache bytes per token (disk-derived from GGUF attention metadata).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kv_bytes_per_token: Option<u64>,
     pub n_predict: i64,
     pub n_gpu_layers: i64,
     #[serde(default)]
@@ -124,6 +139,14 @@ pub fn parse_quantization(name: &str) -> Option<String> {
     quant_regex().find(name).map(|m| m.as_str().to_ascii_uppercase())
 }
 
+/// Quantization tag parsed from a model file path's file name (disk-derived metadata).
+pub fn quantization_from_file(path: &str) -> Option<String> {
+    Path::new(path)
+        .file_name()
+        .and_then(|f| f.to_str())
+        .and_then(parse_quantization)
+}
+
 /// Parse parameter count (e.g. `7B`, `1.5B`, `32B`) from a model/file name.
 pub fn parse_param_count(name: &str) -> Option<String> {
     param_count_regex()
@@ -140,7 +163,8 @@ impl ModelEntry {
         size_bytes: u64,
         config: &Config,
     ) -> Self {
-        let quant = parse_quantization(&name);
+        // `quantization` is disk-derived: the GGUF file name wins over the editable model name.
+        let quant = quantization_from_file(&primary_file).or_else(|| parse_quantization(&name));
         Self {
             id: uuid::Uuid::new_v4().to_string(),
             name,
@@ -153,6 +177,10 @@ impl ModelEntry {
             is_moe: false,
             expert_count: None,
             ctx_size: config.default_ctx_size,
+            ctx_size_auto: Some(true),
+            native_context: None,
+            block_count: None,
+            kv_bytes_per_token: None,
             n_predict: config.default_n_predict,
             n_gpu_layers: config.default_n_gpu_layers,
             extra_args: Vec::new(),
@@ -188,15 +216,61 @@ impl ModelEntry {
         self.name.clone()
     }
 
-    /// Parameter count parsed from the primary file name or model name.
-    pub fn parameter_count(&self) -> Option<String> {
-        parse_param_count(&self.name).or_else(|| {
-            Path::new(&self.primary_file)
-                .file_name()
-                .and_then(|f| f.to_str())
-                .and_then(parse_param_count)
-        })
+    /// Recompute disk-derived metadata from `primary_file`. The model `name` is just an
+    /// editable identifier, so renaming it must never leave quantization/parameter count stale.
+    pub fn refresh_derived_metadata(&mut self) {
+        self.quantization = quantization_from_file(&self.primary_file);
     }
+
+    /// Fill GGUF-derived context/KV fields from metadata.
+    pub fn apply_gguf_meta(&mut self, meta: &crate::gguf::GgufMeta) {
+        self.architecture = meta.architecture.clone();
+        self.is_moe = meta.is_moe();
+        self.expert_count = meta.expert_count;
+        self.block_count = meta.block_count;
+        self.native_context = meta.context_length;
+        self.kv_bytes_per_token = meta.kv_bytes_per_token();
+    }
+
+    /// Whether context length is managed automatically.
+    pub fn ctx_size_auto_enabled(&self) -> bool {
+        self.ctx_size_auto.unwrap_or(false)
+    }
+
+    /// Parameter count parsed from the primary file name first (disk-derived), then model name.
+    pub fn parameter_count(&self) -> Option<String> {
+        Path::new(&self.primary_file)
+            .file_name()
+            .and_then(|f| f.to_str())
+            .and_then(parse_param_count)
+            .or_else(|| parse_param_count(&self.name))
+    }
+}
+
+/// Trim, drop empty entries and validate custom launch arguments.
+///
+/// Shared by model saving (`update_model`) and process startup so a value that can be saved
+/// is always launchable: control characters are rejected and the total length is capped.
+pub fn validate_extra_args(args: &[String]) -> Result<Vec<String>, String> {
+    let mut cleaned = Vec::with_capacity(args.len());
+    let mut total_chars = 0usize;
+    for raw in args {
+        let arg = raw.trim();
+        if arg.is_empty() {
+            continue;
+        }
+        if arg.chars().any(|c| c.is_control()) {
+            return Err("自定义参数不能包含控制字符".to_string());
+        }
+        total_chars += arg.chars().count();
+        if total_chars > MAX_EXTRA_ARGS_CHARS {
+            return Err(format!(
+                "自定义参数总长度不能超过 {MAX_EXTRA_ARGS_CHARS} 个字符"
+            ));
+        }
+        cleaned.push(arg.to_string());
+    }
+    Ok(cleaned)
 }
 
 /// Whether any extra argument already configures MoE-on-CPU placement.
@@ -311,6 +385,32 @@ mod tests {
     }
 
     #[test]
+    fn quantization_and_params_stay_disk_derived_after_rename() {
+        let cfg = Config::default();
+        let mut m = ModelEntry::from_files(
+            "Foo-Q4_K_M".into(),
+            "D:/m/Foo-7B-Q4_K_M.gguf".into(),
+            vec!["D:/m/Foo-7B-Q4_K_M.gguf".into()],
+            10,
+            &cfg,
+        );
+        assert_eq!(m.quantization.as_deref(), Some("Q4_K_M"));
+        assert_eq!(m.parameter_count().as_deref(), Some("7B"));
+
+        // Renaming the entry (editable identifier) must not fake a different quantization/size.
+        m.name = "Foo-F16-13B".into();
+        m.refresh_derived_metadata();
+        assert_eq!(m.quantization.as_deref(), Some("Q4_K_M"));
+        assert_eq!(m.parameter_count().as_deref(), Some("7B"));
+        assert_eq!(m.effective_display_name(), "Foo-F16-13B");
+
+        // File without any quantization tag yields no quantization rather than the stale value.
+        m.primary_file = "D:/m/mystery.gguf".into();
+        m.refresh_derived_metadata();
+        assert_eq!(m.quantization, None);
+    }
+
+    #[test]
     fn display_name_derivation() {
         let cfg = Config::default();
         let m = ModelEntry::from_files(
@@ -385,6 +485,22 @@ mod tests {
         unknown.is_moe = true;
         assert!(!apply_moe_defaults(&mut unknown, None));
         assert_eq!(unknown.n_gpu_layers, 999);
+    }
+
+    #[test]
+    fn validates_extra_args() {
+        assert_eq!(
+            validate_extra_args(&["  --threads  ".into(), "".into(), " 8 ".into()]).unwrap(),
+            vec!["--threads".to_string(), "8".to_string()]
+        );
+        assert_eq!(validate_extra_args(&[]).unwrap(), Vec::<String>::new());
+        let err = validate_extra_args(&["--chat-template".into(), "a\nb".into()]).unwrap_err();
+        assert!(err.contains("控制字符"));
+        let long = "x".repeat(MAX_EXTRA_ARGS_CHARS + 1);
+        assert!(validate_extra_args(&[long]).unwrap_err().contains("总长度"));
+        // Exactly at the limit is accepted.
+        let ok = "x".repeat(MAX_EXTRA_ARGS_CHARS);
+        assert_eq!(validate_extra_args(&[ok]).unwrap().len(), 1);
     }
 
     #[test]

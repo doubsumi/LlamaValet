@@ -380,7 +380,7 @@ export function AppSettingsModal({
                 <div className="mt-4 rounded-xl border border-amber-200/70 bg-amber-50/50 px-4 py-3 text-[12px] leading-5 text-amber-800">
                   <div className="font-medium">{t("卸载时的清理行为")}</div>
                   <p className="mt-1">
-                    {t("卸载时会询问是否保留用户数据：选择“保留”只删除程序本体；选择“不保留”会一并删除用户数据目录、日志、WebView2 用户数据，并尝试移除局域网防火墙规则（组 LlamaValet）。程序安装目录由卸载程序自动删除。")}
+                    {t("卸载时会询问是否一并清理用户数据：选择“是”会一并删除用户数据目录、日志、WebView2 用户数据，并尝试移除局域网防火墙规则（组 LlamaValet）；选择“否”只删除程序本体并保留用户数据。程序安装目录由卸载程序自动删除。")}
                   </p>
                 </div>
               </section>

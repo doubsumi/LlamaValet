@@ -43,11 +43,11 @@ type Busy = null | "detect" | "find" | "server" | "model" | "dir" | "download" |
 export function OnboardingModal({
   status,
   onRefresh,
-  onClose,
+  onClose: onCloseRequest,
 }: {
   status: OnboardingStatus;
   onRefresh: () => Promise<OnboardingStatus | null>;
-  onClose: () => void;
+  onClose: (downloading?: boolean) => void;
 }) {
   const { t, lang } = useI18n();
   const toast = useToast();
@@ -72,6 +72,8 @@ export function OnboardingModal({
   const bundle = llamaBundleFor(status.llama_downloads, platform, lang, status.llama_variant);
   const hardware = status.hardware;
   const anyBusy = busy !== null;
+  // Closing is always allowed; the parent decides whether to unmount or keep hidden for downloads.
+  const onClose = () => onCloseRequest(busy === "download" || busy === "modelDownload");
   const allJobs = useDownloadJobs();
   const llamaDownloadJobs = latestGroup(allJobs, (j) => j.kind === "llama");
   const ggufDownloadJobs = recDefault
@@ -372,7 +374,7 @@ export function OnboardingModal({
     <>
     <Modal
       open
-      onClose={anyBusy ? () => undefined : onClose}
+      onClose={onClose}
       closeOnBackdrop={false}
       title={t("欢迎使用 LlamaValet")}
       subtitle={t("首次使用引导：两步准备好本地模型环境，全部在本机完成。")}
@@ -382,7 +384,7 @@ export function OnboardingModal({
       footer={
         <>
           {status.needs_setup && (
-            <Button variant="ghost" onClick={onClose} disabled={anyBusy}>
+            <Button variant="ghost" onClick={onClose}>
               {t("稍后再说")}</Button>
           )}
           <Button

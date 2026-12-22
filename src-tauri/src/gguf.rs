@@ -22,6 +22,24 @@ pub struct GgufMeta {
     pub expert_count: Option<u32>,
     pub expert_used_count: Option<u32>,
     pub block_count: Option<u32>,
+    /// `{arch}.context_length` — the context window the model was trained for.
+    pub context_length: Option<u32>,
+    /// `{arch}.embedding_length`.
+    pub embedding_length: Option<u32>,
+    /// `{arch}.attention.head_count`.
+    pub head_count: Option<u32>,
+    /// Scalar `{arch}.attention.head_count_kv` (GQA); per-layer arrays go to `head_count_kv_layers`.
+    pub head_count_kv: Option<u32>,
+    /// Per-layer `{arch}.attention.head_count_kv` array when present (hybrid models may use 0).
+    pub head_count_kv_layers: Option<Vec<u32>>,
+    /// `{arch}.attention.key_length` (defaults to embedding_length / head_count).
+    pub key_length: Option<u32>,
+    /// `{arch}.attention.value_length` (defaults to embedding_length / head_count).
+    pub value_length: Option<u32>,
+    /// `{arch}.full_attention_interval` (hybrid recurrent/attention models).
+    pub full_attention_interval: Option<u32>,
+    /// `{arch}.attention.recurrent_layers` bool/int array (1 = recurrent layer, 0 = full attention).
+    pub recurrent_layers: Option<Vec<u32>>,
 }
 
 /// Known Mixture-of-Experts architecture identifiers (fallback when `expert_count` is absent).
@@ -61,6 +79,58 @@ impl GgufMeta {
             .as_deref()
             .map(is_moe_architecture)
             .unwrap_or(false)
+    }
+
+    /// Number of layers that are full-attention (hold a per-token KV cache).
+    fn attention_layer_count(&self, blocks: u64) -> u64 {
+        if let Some(rec) = &self.recurrent_layers {
+            let full = rec.iter().filter(|v| **v == 0).count() as u64;
+            if full > 0 {
+                return full;
+            }
+        }
+        if let Some(interval) = self.full_attention_interval.filter(|v| *v > 0) {
+            let layers = blocks.div_ceil(interval as u64);
+            if layers > 0 {
+                return layers;
+            }
+        }
+        blocks
+    }
+
+    /// Estimated KV cache bytes per token for f16 K/V (key + value, all full-attention layers).
+    /// For hybrid models only full-attention layers (or per-layer `head_count_kv` entries) count.
+    pub fn kv_bytes_per_token(&self) -> Option<u64> {
+        let blocks = self.block_count? as u64;
+        if blocks == 0 {
+            return None;
+        }
+        let head_count = self.head_count? as u64;
+        let embedding = self.embedding_length? as u64;
+        if head_count == 0 || embedding == 0 {
+            return None;
+        }
+        let kv_heads_total: u64 = if let Some(layers) = &self.head_count_kv_layers {
+            let sum: u64 = layers.iter().map(|v| *v as u64).sum();
+            if sum == 0 {
+                return None;
+            }
+            sum
+        } else {
+            let per_layer = self.head_count_kv.map(|v| v as u64).unwrap_or(head_count);
+            if per_layer == 0 {
+                return None;
+            }
+            per_layer.checked_mul(self.attention_layer_count(blocks))?
+        };
+        // key_length/value_length are optional; fall back to embedding_length / head_count.
+        let default_dim = (embedding / head_count).max(1);
+        let key_len = self.key_length.map(|v| v as u64).filter(|v| *v > 0).unwrap_or(default_dim);
+        let value_len = self.value_length.map(|v| v as u64).filter(|v| *v > 0).unwrap_or(default_dim);
+        // f16 K/V = 2 bytes per element.
+        kv_heads_total
+            .checked_mul(key_len.checked_add(value_len)?)?
+            .checked_mul(2)
     }
 }
 
@@ -122,6 +192,36 @@ fn skip_array(reader: &mut BufReader<File>) -> Option<()> {
         return Some(());
     }
     None
+}
+
+/// Read a numeric/bool array (u8..i32/u64/i64) into u64 values. Used for per-layer
+/// attention metadata; `None` when the element type is not an integer/bool type.
+fn read_int_array(reader: &mut BufReader<File>) -> Option<Vec<u64>> {
+    let elem_type = read_u32(reader)?;
+    let len = read_u64(reader)?;
+    if len > 65_536 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(len as usize);
+    for _ in 0..len {
+        let value = match elem_type {
+            0 | 7 => u8::from_le_bytes(read_exact::<1>(reader)?) as u64,
+            1 => i8::from_le_bytes(read_exact::<1>(reader)?) as i64 as u64,
+            2 => u16::from_le_bytes(read_exact::<2>(reader)?) as u64,
+            3 => i16::from_le_bytes(read_exact::<2>(reader)?) as i64 as u64,
+            4 => u32::from_le_bytes(read_exact::<4>(reader)?) as u64,
+            5 => i32::from_le_bytes(read_exact::<4>(reader)?) as i64 as u64,
+            10 => u64::from_le_bytes(read_exact::<8>(reader)?),
+            11 => i64::from_le_bytes(read_exact::<8>(reader)?) as u64,
+            _ => return None,
+        };
+        out.push(value);
+    }
+    Some(out)
+}
+
+fn is_arch_suffix(key: &str, suffix: &str) -> bool {
+    key.strip_suffix(suffix).is_some_and(|rest| !rest.contains('.'))
 }
 
 /// Read a scalar value; returns `None` for arrays and non-scalar types.
@@ -204,6 +304,17 @@ pub fn read_meta(path: &Path) -> Option<GgufMeta> {
         let key = read_string(&mut reader)?;
         let value_type = read_u32(&mut reader)?;
         if value_type == 9 {
+            let relevant = is_arch_suffix(&key, ".attention.head_count_kv")
+                || is_arch_suffix(&key, ".attention.recurrent_layers");
+            if relevant {
+                let values = read_int_array(&mut reader)?.into_iter().map(|v| v as u32).collect();
+                if is_arch_suffix(&key, ".attention.head_count_kv") {
+                    meta.head_count_kv_layers = Some(values);
+                } else {
+                    meta.recurrent_layers = Some(values);
+                }
+                continue;
+            }
             skip_array(&mut reader)?;
             continue;
         }
@@ -213,18 +324,26 @@ pub fn read_meta(path: &Path) -> Option<GgufMeta> {
             "general.name" => meta.name = value.as_string(),
             "general.size_label" => meta.size_label = value.as_string(),
             _ => {
-                if let Some(rest) = key.strip_suffix(".expert_count") {
-                    if !rest.contains('.') {
-                        meta.expert_count = value.as_u32();
-                    }
-                } else if let Some(rest) = key.strip_suffix(".expert_used_count") {
-                    if !rest.contains('.') {
-                        meta.expert_used_count = value.as_u32();
-                    }
-                } else if let Some(rest) = key.strip_suffix(".block_count") {
-                    if !rest.contains('.') {
-                        meta.block_count = value.as_u32();
-                    }
+                if is_arch_suffix(&key, ".expert_count") {
+                    meta.expert_count = value.as_u32();
+                } else if is_arch_suffix(&key, ".expert_used_count") {
+                    meta.expert_used_count = value.as_u32();
+                } else if is_arch_suffix(&key, ".block_count") {
+                    meta.block_count = value.as_u32();
+                } else if is_arch_suffix(&key, ".context_length") {
+                    meta.context_length = value.as_u32();
+                } else if is_arch_suffix(&key, ".embedding_length") {
+                    meta.embedding_length = value.as_u32();
+                } else if is_arch_suffix(&key, ".attention.head_count") {
+                    meta.head_count = value.as_u32();
+                } else if is_arch_suffix(&key, ".attention.head_count_kv") {
+                    meta.head_count_kv = value.as_u32();
+                } else if is_arch_suffix(&key, ".attention.key_length") {
+                    meta.key_length = value.as_u32();
+                } else if is_arch_suffix(&key, ".attention.value_length") {
+                    meta.value_length = value.as_u32();
+                } else if is_arch_suffix(&key, ".full_attention_interval") {
+                    meta.full_attention_interval = value.as_u32();
                 }
             }
         }
@@ -350,6 +469,57 @@ mod tests {
         let meta = read_meta(&path).unwrap();
         assert!(!meta.is_moe());
         assert_eq!(meta.block_count, Some(48));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reads_context_and_kv_cache_shape() {
+        // Dense GQA: 48 layers * 8 KV heads * (128 + 128) * 2 bytes = 196608 B/token.
+        let (dir, path) = Builder::new()
+            .str("general.architecture", "qwen2")
+            .u32("qwen2.block_count", 48)
+            .u32("qwen2.context_length", 131072)
+            .u32("qwen2.embedding_length", 5120)
+            .u32("qwen2.attention.head_count", 40)
+            .u32("qwen2.attention.head_count_kv", 8)
+            .build("kv-dense");
+        let meta = read_meta(&path).unwrap();
+        assert_eq!(meta.context_length, Some(131072));
+        assert_eq!(meta.kv_bytes_per_token(), Some(196_608));
+        let _ = fs::remove_dir_all(dir);
+
+        // Hybrid Qwen3.5: full attention only every 4th layer (8 of 32), explicit k/v length.
+        let (dir, path) = Builder::new()
+            .str("general.architecture", "qwen35")
+            .u32("qwen35.block_count", 32)
+            .u32("qwen35.context_length", 262144)
+            .u32("qwen35.embedding_length", 4096)
+            .u32("qwen35.attention.head_count", 16)
+            .u32("qwen35.attention.head_count_kv", 4)
+            .u32("qwen35.attention.key_length", 256)
+            .u32("qwen35.attention.value_length", 256)
+            .u32("qwen35.full_attention_interval", 4)
+            .build("kv-hybrid");
+        let meta = read_meta(&path).unwrap();
+        assert_eq!(meta.context_length, Some(262144));
+        assert_eq!(meta.kv_bytes_per_token(), Some(32_768));
+        let _ = fs::remove_dir_all(dir);
+
+        // Per-layer recurring metadata: recurrent_layers = 1 for 3 of 4 layers, 1 full attn layer.
+        let (dir, path) = Builder::new()
+            .str("general.architecture", "qwen4exp")
+            .u32("qwen4exp.block_count", 4)
+            .u32("qwen4exp.context_length", 1048576)
+            .u32("qwen4exp.embedding_length", 2048)
+            .u32("qwen4exp.attention.head_count", 16)
+            .u32_array("qwen4exp.attention.head_count_kv", &[2, 2, 0, 2])
+            .u32_array("qwen4exp.attention.recurrent_layers", &[1, 1, 0, 1])
+            .build("kv-layers");
+        let meta = read_meta(&path).unwrap();
+        assert_eq!(meta.head_count_kv_layers.as_deref(), Some(&[2, 2, 0, 2][..]));
+        assert_eq!(meta.recurrent_layers.as_deref(), Some(&[1, 1, 0, 1][..]));
+        // Sum of per-layer head_count_kv = 6; dim fallback 2048/16 = 128 → 6*256*2 = 3072.
+        assert_eq!(meta.kv_bytes_per_token(), Some(3072));
         let _ = fs::remove_dir_all(dir);
     }
 

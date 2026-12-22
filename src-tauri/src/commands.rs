@@ -8,7 +8,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::config::Config;
 use crate::finder;
-use crate::models::ModelEntry;
+use crate::models::{validate_extra_args, ModelEntry};
 use crate::process::{self, InstanceInfo, StartFailure, StartParams};
 use crate::scanner::{self, ScanProgress, ScanSummary};
 use crate::state::AppState;
@@ -164,7 +164,69 @@ pub async fn update_model_recommendation(
 
 #[tauri::command]
 pub fn list_models(state: State<'_, SharedState>) -> Vec<ModelEntry> {
-    state.models().clone()
+    let models = state.models().clone();
+    let mem = crate::context::MemorySnapshot::current(&state);
+    let active = state
+        .active()
+        .filter(|i| matches!(i.state, crate::process::InstanceState::Running | crate::process::InstanceState::Starting))
+        .map(|i| (i.model_id, i.ctx_size));
+    crate::context::enrich_for_display(&models, mem, active.as_ref().map(|(id, ctx)| (id.as_str(), *ctx)))
+}
+
+/// Parameters for previewing a context plan without changing the model.
+#[derive(Debug, Clone, Deserialize, Default)]
+#[serde(default)]
+pub struct ContextPlanParams {
+    pub ctx_size_auto: Option<bool>,
+    pub ctx_size: Option<u32>,
+    pub n_gpu_layers: Option<i64>,
+    pub extra_args: Option<Vec<String>>,
+}
+
+#[tauri::command]
+pub fn get_context_plan(
+    state: State<'_, SharedState>,
+    model_id: String,
+    params: Option<ContextPlanParams>,
+) -> Result<crate::context::ContextPlan, String> {
+    let params = params.unwrap_or_default();
+    let mut model = state
+        .models()
+        .iter()
+        .find(|m| m.id == model_id || m.name == model_id)
+        .cloned()
+        .ok_or_else(|| format!("模型不存在：{model_id}"))?;
+    let mem = crate::context::MemorySnapshot::current(&state);
+    if model.is_moe {
+        crate::models::apply_moe_defaults(&mut model, mem.vram_total_bytes);
+    }
+    if let Some(auto) = params.ctx_size_auto {
+        model.ctx_size_auto = Some(auto);
+    }
+    if let Some(ctx) = params.ctx_size {
+        if !(128..=4_194_304).contains(&ctx) {
+            return Err("上下文长度需在 128-4194304 之间".into());
+        }
+        model.ctx_size = ctx;
+        if params.ctx_size_auto.is_none() {
+            model.ctx_size_auto = Some(false);
+        }
+    }
+    let n_gpu_layers = params.n_gpu_layers.unwrap_or(model.n_gpu_layers);
+    if !(-1..=99_999).contains(&n_gpu_layers) {
+        return Err("GPU 层数需在 -1-99999 之间".into());
+    }
+    let extra_args = match &params.extra_args {
+        Some(args) => validate_extra_args(args)?,
+        None => model.extra_args.clone(),
+    };
+    Ok(crate::context::plan_for_launch(
+        &model,
+        n_gpu_layers,
+        &extra_args,
+        mem,
+        None,
+    ))
 }
 
 /// Scan model directories (`full_disk = true` scans every drive) and merge results into models.json.
@@ -287,6 +349,7 @@ pub struct ModelPatch {
     pub name: Option<String>,
     pub display_name: Option<String>,
     pub ctx_size: Option<u32>,
+    pub ctx_size_auto: Option<bool>,
     pub n_predict: Option<i64>,
     pub n_gpu_layers: Option<i64>,
     pub extra_args: Option<Vec<String>>,
@@ -336,11 +399,17 @@ pub fn update_model(state: State<'_, SharedState>, id: String, patch: ModelPatch
             Some(trimmed.to_string())
         };
     }
+    if let Some(auto) = patch.ctx_size_auto {
+        candidate.ctx_size_auto = Some(auto);
+    }
     if let Some(ctx) = patch.ctx_size {
         if !(128..=4_194_304).contains(&ctx) {
             return Err("上下文长度需在 128-4194304 之间".into());
         }
         candidate.ctx_size = ctx;
+        if patch.ctx_size_auto.is_none() {
+            candidate.ctx_size_auto = Some(false);
+        }
     }
     if let Some(n_predict) = patch.n_predict {
         if n_predict < -1 {
@@ -355,11 +424,7 @@ pub fn update_model(state: State<'_, SharedState>, id: String, patch: ModelPatch
         candidate.n_gpu_layers = layers;
     }
     if let Some(args) = &patch.extra_args {
-        candidate.extra_args = args
-            .iter()
-            .map(|a| a.trim().to_string())
-            .filter(|a| !a.is_empty())
-            .collect();
+        candidate.extra_args = validate_extra_args(args)?;
     }
     if let Some(v) = patch.supports_embeddings {
         candidate.supports_embeddings = v;
@@ -375,6 +440,13 @@ pub fn update_model(state: State<'_, SharedState>, id: String, patch: ModelPatch
     }
     if let Some(v) = patch.recommended {
         candidate.recommended = v;
+    }
+    // Quantization / parameter count are derived from the model file on disk and must not
+    // go stale when the user edits the display/API name.
+    candidate.refresh_derived_metadata();
+    if candidate.ctx_size_auto_enabled() {
+        let mem = crate::context::MemorySnapshot::current(&state);
+        candidate.ctx_size = crate::context::plan_for_model(&candidate, mem).ctx_size;
     }
 
     models[idx] = candidate.clone();
@@ -637,12 +709,14 @@ pub async fn download_gguf_model(
     if !alternate.is_empty() && alternate != primary {
         urls.push(alternate);
     }
-    let file_name = crate::llama_env::safe_download_name(&file_name_hint, &[".gguf"])?;
+    let base_file_name = crate::llama_env::safe_download_name(&file_name_hint, &[".gguf"])?;
     let dir = crate::llama_env::downloads_dir()?;
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|err| format!("无法创建下载目录 {}：{err}", dir.display()))?;
-    let dest = dir.join(&file_name);
+    // A same-named file may belong to another model or an older version: pick a fresh name
+    // instead of letting the downloader accept/overwrite it and registering the wrong model.
+    let (file_name, dest) = crate::llama_env::unique_download_path(&dir, &base_file_name);
     let spec = crate::download_jobs::JobSpec {
         group_id: format!("gguf-{}-{}", key, short_id()),
         kind: "gguf",

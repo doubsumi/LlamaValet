@@ -231,10 +231,9 @@ fn sample_system(_prev: &mut Option<CpuTimes>) -> (Option<f32>, u64, u64) {
     (None, 0, 0)
 }
 
-/// Total physical memory in bytes (0 when the API is unavailable). Used by M7 onboarding
-/// before the first 2-second hardware sample has landed.
+/// `(total_physical_bytes, available_physical_bytes)` from `GlobalMemoryStatusEx`.
 #[cfg(windows)]
-pub fn total_ram_bytes() -> u64 {
+pub fn memory_status() -> (u64, u64) {
     use std::mem::size_of;
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 
@@ -244,15 +243,21 @@ pub fn total_ram_bytes() -> u64 {
     };
     // SAFETY: `mem` is a properly sized and initialized MEMORYSTATUSEX.
     if unsafe { GlobalMemoryStatusEx(&mut mem) } != 0 {
-        mem.ullTotalPhys
+        (mem.ullTotalPhys, mem.ullAvailPhys)
     } else {
-        0
+        (0, 0)
     }
 }
 
 #[cfg(not(windows))]
+pub fn memory_status() -> (u64, u64) {
+    (0, 0)
+}
+
+/// Total physical memory in bytes (0 when the API is unavailable). Used by M7 onboarding
+/// before the first 2-second hardware sample has landed.
 pub fn total_ram_bytes() -> u64 {
-    0
+    memory_status().0
 }
 
 /// Take one hardware sample, cache it in `AppState`, and return it.

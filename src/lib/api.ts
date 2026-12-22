@@ -30,6 +30,11 @@ export interface ModelEntry {
   is_moe: boolean;
   expert_count: number | null;
   ctx_size: number;
+  /** Auto context mode (resolved per launch from model metadata + free VRAM/RAM). */
+  ctx_size_auto?: boolean;
+  native_context?: number | null;
+  block_count?: number | null;
+  kv_bytes_per_token?: number | null;
   n_predict: number;
   n_gpu_layers: number;
   extra_args: string[];
@@ -46,6 +51,7 @@ export interface ModelPatch {
   name?: string;
   display_name?: string;
   ctx_size?: number;
+  ctx_size_auto?: boolean;
   n_predict?: number;
   n_gpu_layers?: number;
   extra_args?: string[];
@@ -54,6 +60,35 @@ export interface ModelPatch {
   supports_chat?: boolean;
   supports_completion?: boolean;
   recommended?: boolean;
+}
+
+export interface ContextPlanParams {
+  ctx_size_auto?: boolean;
+  ctx_size?: number;
+  n_gpu_layers?: number;
+  extra_args?: string[];
+}
+
+export interface ContextPlan {
+  auto: boolean;
+  ctx_size: number;
+  configured_ctx_size: number;
+  native_context: number | null;
+  auto_ceiling: number;
+  kv_bytes_per_token: number | null;
+  kv_known: boolean;
+  estimated_kv_bytes: number;
+  kv_budget_bytes: number;
+  fits_budget: boolean;
+  budget_limited: boolean;
+  model_fits_memory: boolean;
+  memory_known: boolean;
+  route: "gpu" | "gpu_kv_cpu" | "moe_cpu_experts" | "mixed" | "cpu" | string;
+  kv_offload_cpu: boolean;
+  ram_total_bytes: number;
+  ram_available_bytes: number;
+  vram_total_bytes: number | null;
+  vram_free_bytes: number | null;
 }
 
 export interface AddModelResult {
@@ -467,6 +502,8 @@ export const api = {
     }),
   addModelFile: (path: string) => invoke<AddModelResult>("add_model_file", { path }),
   updateModel: (id: string, patch: ModelPatch) => invoke<ModelEntry>("update_model", { id, patch }),
+  getContextPlan: (modelId: string, params?: ContextPlanParams) =>
+    invoke<ContextPlan>("get_context_plan", { modelId, params: params ?? null }),
   deleteModel: (id: string) => invoke<void>("delete_model", { id }),
 
   findLlamaServer: () => invoke<string[]>("find_llama_server"),

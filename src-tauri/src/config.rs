@@ -19,7 +19,8 @@ fn default_start_timeout_sec() -> u64 {
     120
 }
 fn default_ctx_size() -> u32 {
-    4096
+    // Agent-friendly fallback; auto-context models resolve per launch from hardware.
+    32768
 }
 fn default_n_predict() -> i64 {
     -1
@@ -83,7 +84,14 @@ impl Config {
     pub fn load(path: &Path) -> Self {
         match fs::read_to_string(path) {
             Ok(text) => match serde_json::from_str::<Config>(&text) {
-                Ok(cfg) => cfg,
+                Ok(mut cfg) => {
+                    // Legacy files stored the old 4096 factory default; move them to the new
+                    // fallback (auto-context models resolve per launch regardless).
+                    if cfg.default_ctx_size == 4096 {
+                        cfg.default_ctx_size = default_ctx_size();
+                    }
+                    cfg
+                }
                 Err(err) => {
                     log::warn!("config.json 解析失败，使用默认配置: {err}");
                     Config::default()
@@ -164,7 +172,7 @@ mod tests {
         assert!(!c.lan_access_enabled);
         assert_eq!(c.firewall_rule_name, "LlamaValet-Proxy");
         assert_eq!(c.default_start_timeout_sec, 120);
-        assert_eq!(c.default_ctx_size, 4096);
+        assert_eq!(c.default_ctx_size, 32768);
         assert_eq!(c.default_n_predict, -1);
         assert_eq!(c.default_n_gpu_layers, 999);
         assert_eq!(c.auto_switch_timeout_sec, 180);
@@ -213,7 +221,7 @@ mod tests {
     fn missing_fields_fall_back_to_defaults() {
         let cfg: Config = serde_json::from_str(r#"{"proxy_port": 19000}"#).unwrap();
         assert_eq!(cfg.proxy_port, 19000);
-        assert_eq!(cfg.default_ctx_size, 4096);
+        assert_eq!(cfg.default_ctx_size, 32768);
         assert!(cfg.queue_on_switch);
     }
 }

@@ -102,6 +102,55 @@ fn hide_console(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn hide_console(_cmd: &mut Command) {}
 
+/// Whether the user already supplied an embedding-mode flag in custom arguments.
+fn extra_args_enable_embedding(args: &[String]) -> bool {
+    args.iter().any(|raw| {
+        let arg = raw.trim().to_ascii_lowercase();
+        arg == "--embedding" || arg == "--embeddings" || arg.starts_with("--embedding=") || arg.starts_with("--embeddings=")
+    })
+}
+
+/// Build the llama-server command line (pure so launch flags can be unit-tested).
+fn build_server_args(
+    model_file: &str,
+    alias: &str,
+    ctx_size: u32,
+    n_predict: i64,
+    n_gpu_layers: i64,
+    extra_args: &[String],
+    supports_embeddings: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "--model".to_string(),
+        model_file.to_string(),
+        "--alias".to_string(),
+        alias.to_string(),
+        "--host".to_string(),
+        "127.0.0.1".to_string(),
+        "--port".to_string(),
+        LLAMA_SERVER_PORT.to_string(),
+        "--ctx-size".to_string(),
+        ctx_size.to_string(),
+        "--n-predict".to_string(),
+        n_predict.to_string(),
+    ];
+    // `-1` means "let llama.cpp decide" and is expressed by omitting the flag entirely
+    // (`--gpu-layers` defaults to `auto`); passing a literal `-1` is not portable across builds.
+    if n_gpu_layers >= 0 {
+        args.push("--n-gpu-layers".to_string());
+        args.push(n_gpu_layers.to_string());
+    }
+    args.push("--metrics".to_string());
+    // `--embedding` switches llama-server into embedding mode; without it the embeddings
+    // endpoint is rejected even though the proxy allows the model. Avoid duplicating a flag
+    // the user already put in custom arguments.
+    if supports_embeddings && !extra_args_enable_embedding(extra_args) {
+        args.push("--embedding".to_string());
+    }
+    args.extend(extra_args.iter().cloned());
+    args
+}
+
 fn emit_instance(app: &AppHandle, info: &Option<InstanceInfo>) {
     if let Err(err) = app.emit(INSTANCE_EVENT, info) {
         log::warn!("发送实例状态事件失败: {err}");
@@ -334,16 +383,15 @@ pub async fn start_model(
     }
 
     // ---- Validate per-launch parameters before touching the current instance ----
-    let ctx_size = params.ctx_size.unwrap_or(model.ctx_size);
     let n_predict = params.n_predict.unwrap_or(model.n_predict);
     let n_gpu_layers = params.n_gpu_layers.unwrap_or(model.n_gpu_layers);
-    let extra_args: Vec<String> = params
+    let raw_extra_args: Vec<String> = params
         .extra_args
-        .unwrap_or_else(|| model.extra_args.clone())
-        .into_iter()
-        .map(|a| a.trim().to_string())
-        .filter(|a| !a.is_empty())
-        .collect();
+        .unwrap_or_else(|| model.extra_args.clone());
+    let mut extra_args = crate::models::validate_extra_args(&raw_extra_args)
+        .map_err(|msg| StartFailure::plain("invalid_params", msg))?;
+    let auto_ctx = params.ctx_size.is_none() && model.ctx_size_auto_enabled();
+    let mut ctx_size = params.ctx_size.unwrap_or(model.ctx_size);
     let timeout_sec = params.timeout_sec.unwrap_or(config.default_start_timeout_sec).clamp(1, 3600);
     let alias = params
         .alias
@@ -362,7 +410,7 @@ pub async fn start_model(
     if alias.chars().any(|c| c.is_control()) {
         return Err(StartFailure::plain("invalid_params", "别名不能包含控制字符"));
     }
-    if !(128..=4_194_304).contains(&ctx_size) {
+    if !auto_ctx && !(128..=4_194_304).contains(&ctx_size) {
         return Err(StartFailure::plain("invalid_params", "上下文长度需在 128-4194304 之间"));
     }
     if n_predict < -1 {
@@ -374,10 +422,6 @@ pub async fn start_model(
             "GPU 层数需在 -1-99999 之间（-1 表示不传 --n-gpu-layers，由 llama.cpp 自动决定）",
         ));
     }
-    if extra_args.iter().any(|a| a.chars().any(|c| c.is_control())) {
-        return Err(StartFailure::plain("invalid_params", "自定义参数不能包含控制字符"));
-    }
-
     // ---- Locate binaries / model files ----
     let binary = clean_path_string(&config.llama_server_path);
     if binary.trim().is_empty() {
@@ -406,6 +450,36 @@ pub async fn start_model(
     crate::metrics::capture_before_stop(&state).await;
     stop_locked(&state, &app);
 
+    // Auto context is resolved only after the previous instance is stopped and memory usage is
+    // re-sampled, so switching models sees the VRAM/RAM the old process just released.
+    if auto_ctx {
+        let mut prev_cpu = None;
+        let hw = crate::hardware::sample_once(&state, &mut prev_cpu).await;
+        let mem = crate::context::MemorySnapshot::from_hardware(&hw);
+        let plan = crate::context::plan_for_launch(&model, n_gpu_layers, &extra_args, mem, None);
+        ctx_size = plan.ctx_size;
+        if plan.kv_offload_cpu {
+            let has_flag = extra_args.iter().any(|raw| {
+                let head = raw.trim().split('=').next().unwrap_or("").to_ascii_lowercase();
+                head == "--no-kv-offload" || head == "-nkvo"
+            });
+            if !has_flag {
+                extra_args.push("--no-kv-offload".to_string());
+            }
+        }
+        log::info!(
+            "自动上下文: model={} ctx={} route={} kv_offload_cpu={} fits={}",
+            model.name,
+            ctx_size,
+            plan.route,
+            plan.kv_offload_cpu,
+            plan.fits_budget
+        );
+        if !(128..=4_194_304).contains(&ctx_size) {
+            return Err(StartFailure::plain("invalid_params", "上下文长度需在 128-4194304 之间"));
+        }
+    }
+
     // ---- Prepare log file ----
     let logs_dir = &state.paths.logs_dir;
     if let Err(err) = fs::create_dir_all(logs_dir) {
@@ -423,25 +497,15 @@ pub async fn start_model(
 
     // ---- Build command line ----
     let mut cmd = Command::new(&binary_path);
-    cmd.arg("--model")
-        .arg(&model_file)
-        .arg("--alias")
-        .arg(&alias)
-        .arg("--host")
-        .arg("127.0.0.1")
-        .arg("--port")
-        .arg(LLAMA_SERVER_PORT.to_string())
-        .arg("--ctx-size")
-        .arg(ctx_size.to_string())
-        .arg("--n-predict")
-        .arg(n_predict.to_string());
-    // `-1` means "let llama.cpp decide" and is expressed by omitting the flag entirely
-    // (`--gpu-layers` defaults to `auto`); passing a literal `-1` is not portable across builds.
-    if n_gpu_layers >= 0 {
-        cmd.arg("--n-gpu-layers").arg(n_gpu_layers.to_string());
-    }
-    cmd.arg("--metrics");
-    for arg in &extra_args {
+    for arg in build_server_args(
+        &model_file,
+        &alias,
+        ctx_size,
+        n_predict,
+        n_gpu_layers,
+        &extra_args,
+        model.supports_embeddings,
+    ) {
         cmd.arg(arg);
     }
     cmd.stdin(Stdio::null());
@@ -574,6 +638,17 @@ pub async fn start_model(
                 running.state = InstanceState::Running;
                 *state.write_active() = Some(running.clone());
                 emit_instance(&app, &Some(running.clone()));
+                if auto_ctx {
+                    let mut models = state.write_models();
+                    if let Some(entry) = models.iter_mut().find(|m| m.id == model.id) {
+                        if entry.ctx_size != ctx_size {
+                            entry.ctx_size = ctx_size;
+                            if let Err(err) = state.persist_models(&models) {
+                                log::warn!("保存自动上下文失败: {err}");
+                            }
+                        }
+                    }
+                }
                 let app_mon = app.clone();
                 let state_mon = state.clone();
                 tokio::spawn(async move { monitor(app_mon, state_mon, pid).await });
@@ -694,6 +769,27 @@ mod tests {
         assert_eq!(tail_lines(&path, 10), vec!["l1", "l2", "l3", "l4"]);
         assert!(tail_lines(&dir.join("missing.log"), 3).is_empty());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn build_server_args_adds_embedding_flag_when_enabled() {
+        let base = build_server_args("m.gguf", "alias", 4096, -1, -1, &[], false);
+        assert!(base.contains(&"--metrics".to_string()));
+        assert!(!base.contains(&"--embedding".to_string()));
+        assert!(!base.contains(&"--n-gpu-layers".to_string()));
+
+        let emb = build_server_args("m.gguf", "alias", 4096, -1, 20, &[], true);
+        assert!(emb.contains(&"--embedding".to_string()));
+        assert_eq!(emb.windows(2).find(|w| w[0] == "--n-gpu-layers").map(|w| w[1].as_str()), Some("20"));
+        // Placed before custom args so user arguments still come last.
+        let pos = emb.iter().position(|a| a == "--embedding").unwrap();
+        assert!(emb[..pos].iter().any(|a| a == "--metrics"));
+
+        // An explicit user-supplied embedding flag is not duplicated.
+        let explicit = build_server_args("m.gguf", "a", 512, 8, -1, &["--embeddings".into()], true);
+        assert_eq!(explicit.iter().filter(|a| a.starts_with("--embedding")).count(), 1);
+        assert!(explicit.contains(&"--embeddings".to_string()));
+        assert!(!explicit.contains(&"--embedding".to_string()));
     }
 
     #[test]
