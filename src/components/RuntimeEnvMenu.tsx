@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
@@ -18,6 +18,7 @@ import { Button, Field, cx, inputClass } from "./ui";
 import { useToast } from "./toast";
 import { api, errText, type Config } from "../lib/api";
 import { t, useI18n } from "../lib/i18n";
+import { backendShortLabel } from "../lib/recommendation";
 
 const PANEL_WIDTH = 440;
 
@@ -67,6 +68,19 @@ export function RuntimeEnvMenu({
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const serverConfigured = Boolean(config?.llama_server_path?.trim());
+  const backendQuery = useQuery({
+    queryKey: ["llamaBackend", config?.llama_server_path ?? ""],
+    queryFn: () => api.getLlamaServerBackend(config?.llama_server_path ?? ""),
+    enabled: serverConfigured,
+    staleTime: 15000,
+  });
+  const planQuery = useQuery({
+    queryKey: ["llamaVariantPlan"],
+    queryFn: api.getLlamaVariantPlan,
+    enabled: serverConfigured || open,
+    staleTime: 60000,
+  });
+  const backend = backendQuery.data ?? null;
   const portError = validatePort(port);
   const dirty = Boolean(
     config && (Number(port) !== config.proxy_port || serverPath.trim() !== config.llama_server_path),
@@ -275,6 +289,28 @@ export function RuntimeEnvMenu({
             {serverConfigured ? t("已配置") : t("未配置")}
           </span>
         </span>
+        {serverConfigured && backend && backendShortLabel(backend.backend) && (
+          <>
+            <span className="h-3.5 w-px bg-slate-200" />
+            <span
+              className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500"
+              data-tooltip={
+                backend.cuda_dlls_missing
+                  ? t("CUDA 版 llama-server 缺少运行库 DLLs（cudart / cublas）")
+                  : t("llama-server 后端：{backend}", { backend: backendShortLabel(backend.backend) })
+              }
+            >
+              <span
+                className={cx(
+                  "h-1.5 w-1.5 rounded-full",
+                  backend.backend === "cpu" ? "bg-slate-400" : "bg-indigo-500",
+                )}
+              />
+              {backendShortLabel(backend.backend)}
+              {backend.cuda_dlls_missing ? " !" : ""}
+            </span>
+          </>
+        )}
         <ChevronDown
           className={cx(
             "h-3.5 w-3.5 text-slate-400 transition-transform group-hover:text-indigo-500",
@@ -330,6 +366,33 @@ export function RuntimeEnvMenu({
               {!portError && (
                 <p className="-mt-2 text-[11px] leading-4 text-slate-400">
                   {t("范围 1024-65535（排除 8080）。保存后代理监听立即切换到新端口；若已开启局域网访问，会同步更新防火墙规则。")}</p>
+              )}
+
+              {serverConfigured && backend && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-[12px] leading-5 text-slate-600">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium text-slate-700">{t("当前后端")}</span>
+                    <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                      {backendShortLabel(backend.backend)}
+                      {backend.cuda_dlls_missing ? ` · ${t("缺少 DLLs")}` : ""}
+                    </span>
+                    {planQuery.data?.cuda_version && (
+                      <span className="text-[11px] text-slate-400">CUDA {planQuery.data.cuda_version}</span>
+                    )}
+                  </div>
+                  {backend.backend === "cpu" && planQuery.data?.has_nvidia && (
+                    <div className="mt-1.5 flex items-start gap-1.5 text-amber-700">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{t("当前 llama-server 是 CPU 版，无法使用独立显卡加速；到设置页可下载 GPU 版（CUDA）。")}</span>
+                    </div>
+                  )}
+                  {backend.backend === "cuda" && backend.cuda_dlls_missing && (
+                    <div className="mt-1.5 flex items-start gap-1.5 text-amber-700">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{t("检测到 CUDA 版 llama-server，但缺少 CUDA 运行库 DLLs（cudart / cublas）。请把 DLLs 压缩包解压到 llama-server.exe 所在目录。")}</span>
+                    </div>
+                  )}
+                </div>
               )}
 
               <div>

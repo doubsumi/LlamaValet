@@ -1,4 +1,4 @@
-import type { CatalogModel, LlamaReleases, OnboardingStatus } from "./api";
+import type { CatalogModel, LlamaReleases, LlamaVariantFile, OnboardingStatus } from "./api";
 
 export type PlatformOs = "windows" | "macos" | "linux";
 
@@ -14,18 +14,87 @@ export function detectPlatformOs(): PlatformOs {
   return "windows";
 }
 
-/** Per-OS / per-language direct download for llama-server (with fallback page). */
-export function llamaDownloadFor(
+export interface LlamaBundleFileChoice {
+  /** `main` = llama.cpp archive with llama-server.exe; `dlls` = CUDA runtime DLLs archive. */
+  role: "main" | "dlls";
+  url: string;
+  fileName: string;
+}
+
+export interface LlamaDownloadChoice {
+  /** Variant key (cuda13 | cuda12 | vulkan | cpu) or `default` for legacy flat links. */
+  variant: string;
+  /** Display label from the config, e.g. `CUDA 13.5`, `Vulkan`, `CPU` (empty for legacy links). */
+  label: string;
+  files: LlamaBundleFileChoice[];
+  /** True when a separate CUDA runtime DLLs archive must be downloaded and extracted alongside. */
+  hasDlls: boolean;
+  /** Legacy single-link config without per-backend variants (browser fallback). */
+  legacy: boolean;
+}
+
+/** Pick the llama-server download bundle for the current OS / language / recommended GPU variant. */
+export function llamaBundleFor(
   releases: LlamaReleases | null | undefined,
   os: PlatformOs,
   lang: "zh" | "en",
-): { url: string; fileName: string } | null {
+  preferredVariant?: string | null,
+): LlamaDownloadChoice | null {
   if (!releases) return null;
   const dl = releases.downloads[os] ?? releases.downloads.windows;
   if (!dl) return null;
+  const variants = dl.variants;
+  const keys = variants ? Object.keys(variants) : [];
+  if (os === "windows" && variants && keys.length > 0) {
+    const pickKey =
+      preferredVariant && variants[preferredVariant]
+        ? preferredVariant
+        : variants.cpu
+          ? "cpu"
+          : keys[0];
+    const variant = variants[pickKey];
+    const pickFile = (file: LlamaVariantFile): { url: string; fileName: string } => ({
+      url: lang === "en" ? file.download_url_en : file.download_url_zh,
+      fileName: file.file_name_hint,
+    });
+    const main = pickFile(variant.main);
+    if (!main.url) return null;
+    const files: LlamaBundleFileChoice[] = [{ role: "main", ...main }];
+    if (variant.dlls) {
+      const dlls = pickFile(variant.dlls);
+      if (dlls.url) files.push({ role: "dlls", ...dlls });
+    }
+    return {
+      variant: pickKey,
+      label: variant.label || pickKey,
+      files,
+      hasDlls: Boolean(variant.dlls),
+      legacy: false,
+    };
+  }
   const url = lang === "en" ? dl.download_url_en : dl.download_url_zh;
   if (!url) return null;
-  return { url, fileName: dl.file_name_hint };
+  return {
+    variant: "default",
+    label: "",
+    files: [{ role: "main", url, fileName: dl.file_name_hint }],
+    hasDlls: false,
+    legacy: true,
+  };
+}
+
+/** Short badge label for a detected llama-server backend. */
+export function backendShortLabel(backend: string | null | undefined): string {
+  switch ((backend ?? "").toLowerCase()) {
+    case "cuda":
+      return "CUDA";
+    case "vulkan":
+      return "Vulkan";
+    case "cpu":
+      return "CPU";
+    default:
+      return "";
+  }
 }
 
 /** Find a catalog entry by its stable key. */

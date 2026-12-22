@@ -5,6 +5,7 @@ pub mod firewall;
 pub mod gguf;
 pub mod gpu;
 pub mod hardware;
+pub mod llama_env;
 pub mod metrics;
 pub mod models;
 pub mod onboarding;
@@ -84,6 +85,11 @@ pub fn run() {
             commands::delete_model,
             commands::find_llama_server,
             commands::test_llama_server,
+            commands::get_llama_variant_plan,
+            commands::get_llama_server_backend,
+            commands::download_llama_bundle,
+            commands::check_llama_downloads,
+            commands::extract_llama_archives,
             commands::start_model,
             commands::stop_active,
             commands::get_active_instance,

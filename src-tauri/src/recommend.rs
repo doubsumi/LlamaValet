@@ -10,7 +10,7 @@
 //! GitHub / Gitee and caches it under `%APPDATA%/llama-valet/model-recommendation.json`; nothing
 //! touches the network unless the update command is explicitly invoked.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
@@ -123,6 +123,31 @@ pub struct LlamaDownload {
     /// Direct URL used in the English UI (overseas GitHub).
     pub download_url_en: String,
     pub file_name_hint: String,
+    /// Optional per-backend variants (Windows only). When present, the UI downloads the variant
+    /// matching the user's GPU (CUDA 13 / CUDA 12 / Vulkan / CPU) directly; the flat fields above
+    /// stay as the CPU fallback for older clients.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub variants: Option<BTreeMap<String, LlamaVariant>>,
+}
+
+/// One archive file (zh/en direct URLs + expected file name).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LlamaVariantFile {
+    pub download_url_zh: String,
+    pub download_url_en: String,
+    pub file_name_hint: String,
+}
+
+/// One llama-server backend variant (for example `cuda13`, `cuda12`, `vulkan`, `cpu`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct LlamaVariant {
+    /// Short display label, e.g. `CUDA 13.5`, `Vulkan`, `CPU`.
+    pub label: String,
+    /// Main llama.cpp archive containing `llama-server.exe`.
+    pub main: LlamaVariantFile,
+    /// Optional CUDA runtime DLLs archive (must be extracted next to `llama-server.exe`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dlls: Option<LlamaVariantFile>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -402,6 +427,40 @@ pub fn validate_config(config: &RecommendationConfig) -> Result<(), String> {
         if dl.file_name_hint.trim().is_empty() {
             return Err(format!("llama_server {os_name} 缺少 file_name_hint"));
         }
+    }
+    if let Some(variants) = &config.llama_server.downloads.windows.variants {
+        for required in ["cpu", "vulkan", "cuda12", "cuda13"] {
+            if !variants.contains_key(required) {
+                return Err(format!("llama_server windows.variants 缺少必需的变体：{required}"));
+            }
+        }
+        for (key, variant) in variants {
+            if variant.label.trim().is_empty() {
+                return Err(format!("llama_server windows.variants.{key} 缺少 label"));
+            }
+            validate_variant_file(key, "main", &variant.main)?;
+            if let Some(dlls) = &variant.dlls {
+                validate_variant_file(key, "dlls", dlls)?;
+            } else if key == "cuda12" || key == "cuda13" {
+                return Err(format!("llama_server windows.variants.{key} 缺少 dlls 包（CUDA 运行库）"));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_variant_file(variant: &str, role: &str, file: &LlamaVariantFile) -> Result<(), String> {
+    for (lang, url) in [("zh", &file.download_url_zh), ("en", &file.download_url_en)] {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return Err(format!("llama_server windows.variants.{variant}.{role} 缺少 {lang} 下载直链"));
+        }
+        if !trimmed.starts_with("https://") {
+            return Err(format!("llama_server windows.variants.{variant}.{role} 的 {lang} 直链必须是 https 地址"));
+        }
+    }
+    if file.file_name_hint.trim().is_empty() {
+        return Err(format!("llama_server windows.variants.{variant}.{role} 缺少 file_name_hint"));
     }
     Ok(())
 }
@@ -963,7 +1022,72 @@ mod tests {
         assert!(c.llama_server.release.starts_with('b'));
         assert!(c.llama_server.downloads.windows.download_url_zh.starts_with("https://gh-proxy.com/"));
         assert!(c.llama_server.downloads.windows.download_url_en.starts_with("https://github.com/"));
+        let variants = c
+            .llama_server
+            .downloads
+            .windows
+            .variants
+            .as_ref()
+            .expect("windows variants must be present");
+        for key in ["cpu", "vulkan", "cuda12", "cuda13"] {
+            assert!(variants.contains_key(key), "missing variant {key}");
+        }
+        let cuda13 = &variants["cuda13"];
+        assert_eq!(cuda13.label, "CUDA 13.5");
+        assert_eq!(cuda13.main.file_name_hint, "llama-b13552-bin-win-cuda-13.5-x64.zip");
+        let cuda13_dlls = cuda13.dlls.as_ref().expect("cuda13 must bundle the DLLs archive");
+        assert_eq!(cuda13_dlls.file_name_hint, "cudart-llama-bin-win-cuda-13.5-x64.zip");
+        assert!(cuda13_dlls.download_url_zh.starts_with("https://gh-proxy.com/https://github.com/"));
+        let cuda12 = &variants["cuda12"];
+        assert_eq!(cuda12.main.file_name_hint, "llama-b13552-bin-win-cuda-12.4-x64.zip");
+        assert_eq!(
+            cuda12.dlls.as_ref().unwrap().file_name_hint,
+            "cudart-llama-bin-win-cuda-12.4-x64.zip"
+        );
+        assert_eq!(variants["vulkan"].main.file_name_hint, "llama-b13552-bin-win-vulkan-x64.zip");
+        assert_eq!(variants["cpu"].main.file_name_hint, "llama-b13552-bin-win-cpu-x64.zip");
         assert!(validate_config(c).is_ok());
+    }
+
+    #[test]
+    fn validation_requires_complete_windows_variants() {
+        let mut missing_dlls = cfg().clone();
+        missing_dlls
+            .llama_server
+            .downloads
+            .windows
+            .variants
+            .as_mut()
+            .unwrap()
+            .get_mut("cuda13")
+            .unwrap()
+            .dlls = None;
+        assert!(validate_config(&missing_dlls).unwrap_err().contains("dlls"));
+
+        let mut missing_variant = cfg().clone();
+        missing_variant
+            .llama_server
+            .downloads
+            .windows
+            .variants
+            .as_mut()
+            .unwrap()
+            .remove("vulkan");
+        assert!(validate_config(&missing_variant).unwrap_err().contains("vulkan"));
+
+        let mut insecure_url = cfg().clone();
+        insecure_url
+            .llama_server
+            .downloads
+            .windows
+            .variants
+            .as_mut()
+            .unwrap()
+            .get_mut("cpu")
+            .unwrap()
+            .main
+            .download_url_en = "http://insecure.example/llama.zip".to_string();
+        assert!(validate_config(&insecure_url).is_err());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
@@ -21,10 +21,16 @@ import { CopyErrorButton } from "./CopyErrorButton";
 import { useToast } from "./toast";
 import { api, errText, type OnboardingStatus, type ServerCheck } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import { approxSizeBytes, detectPlatformOs, downloadUrlFor, findCatalogModel, llamaDownloadFor } from "../lib/recommendation";
+import { approxSizeBytes, backendShortLabel, detectPlatformOs, downloadUrlFor, findCatalogModel, llamaBundleFor } from "../lib/recommendation";
+import {
+  clearPendingLlamaDownload,
+  readPendingLlamaDownload,
+  savePendingLlamaDownload,
+  type PendingLlamaDownload,
+} from "../lib/llamaDownload";
 import { useI18n } from "../lib/i18n";
 
-type Busy = null | "detect" | "find" | "server" | "model" | "dir";
+type Busy = null | "detect" | "find" | "server" | "model" | "dir" | "download" | "extract";
 
 /**
  * M7 onboarding modal (GUI design principles §10): shown once the silent startup detection
@@ -49,6 +55,11 @@ export function OnboardingModal({
   const [serverChoices, setServerChoices] = useState<string[]>([]);
   const [versionNote, setVersionNote] = useState<string | null>(null);
   const [updatingConfig, setUpdatingConfig] = useState(false);
+  const [pending, setPending] = useState<PendingLlamaDownload | null>(() => readPendingLlamaDownload());
+  const [assistOpen, setAssistOpen] = useState(false);
+  const [assistBusy, setAssistBusy] = useState<null | "pick" | "extract">(null);
+  const [assistError, setAssistError] = useState<string | null>(null);
+  const assistCheckedRef = useRef("");
 
   const server = status.llama_server;
   const models = status.models;
@@ -56,7 +67,7 @@ export function OnboardingModal({
   const noModel = rec.status === "no_model";
   const recDefault = findCatalogModel(status.model_catalog, rec.default_model);
   const platform = detectPlatformOs();
-  const llamaDl = llamaDownloadFor(status.llama_downloads, platform, lang);
+  const bundle = llamaBundleFor(status.llama_downloads, platform, lang, status.llama_variant);
   const hardware = status.hardware;
   const anyBusy = busy !== null;
 
@@ -68,6 +79,129 @@ export function OnboardingModal({
       setError(errText(err));
     }
   };
+
+  const checkAssist = async (record: PendingLlamaDownload | null) => {
+    if (!record || record.dismissed || server.ok) return;
+    try {
+      const chk = await api.checkLlamaDownloads(record.fileNames);
+      const ready =
+        chk.archives.length === record.fileNames.length &&
+        chk.archives.every((a) => a.exists && a.bytes > 0);
+      if (ready) setAssistOpen(true);
+    } catch {
+      // Background check stays silent; the normal download guidance remains available.
+    }
+  };
+
+  const downloadServer = async () => {
+    if (!bundle) {
+      void openLink(
+        status.llama_cpp_releases_url,
+        t("已在浏览器打开 llama.cpp 发布页：下载 Windows x64 压缩包并解压即可"),
+      );
+      return;
+    }
+    if (bundle.legacy) {
+      const first = bundle.files[0];
+      void openLink(
+        first.url,
+        t("已在浏览器开始下载 llama-server：{file}", { file: first.fileName }),
+      );
+      return;
+    }
+    setBusy("download");
+    setError(null);
+    try {
+      const res = await api.downloadLlamaBundle(bundle.variant, lang);
+      const record: PendingLlamaDownload = {
+        variant: bundle.variant,
+        label: bundle.label,
+        fileNames: res.files.map((f) => f.file_name),
+        downloadedAt: Date.now(),
+      };
+      savePendingLlamaDownload(record);
+      setPending(record);
+      const suffix = server.ok ? t("解压后请在「运行环境」中把路径指向新的 llama-server.exe。") : "";
+      if (bundle.hasDlls) {
+        toast(
+          "success",
+          t("已下载 llama-server（{label}）的两个压缩包到下载目录：{files}。请把两个包解压到同一目录（DLLs 运行库与 llama-server.exe 放在一起）。", {
+            label: bundle.label,
+            files: record.fileNames.join("、"),
+          }) + suffix,
+        );
+      } else {
+        toast(
+          "success",
+          t("已下载 llama-server（{label}）到下载目录：{file}", {
+            label: bundle.label,
+            file: record.fileNames[0] ?? "",
+          }) + suffix,
+        );
+      }
+      await checkAssist(record);
+    } catch (err) {
+      setError(t("下载 llama-server 失败：{errText}", { errText: errText(err) }));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const dismissAssist = () => {
+    if (!pending) return;
+    const next: PendingLlamaDownload = { ...pending, dismissed: true };
+    savePendingLlamaDownload(next);
+    setPending(next);
+    setAssistOpen(false);
+    setAssistError(null);
+  };
+
+  const assistExtract = async () => {
+    if (!pending || assistBusy) return;
+    setAssistError(null);
+    setAssistBusy("pick");
+    let picked: string | null = null;
+    try {
+      const res = await openDialog({
+        multiple: false,
+        directory: true,
+        title: t("选择存放解压后 llama-server 的目录"),
+      });
+      if (typeof res === "string") picked = res;
+    } catch (err) {
+      setAssistError(errText(err));
+      setAssistBusy(null);
+      return;
+    }
+    if (!picked) {
+      setAssistBusy(null);
+      return;
+    }
+    setAssistBusy("extract");
+    try {
+      const result = await api.extractLlamaArchives(pending.fileNames, picked);
+      clearPendingLlamaDownload();
+      setPending(null);
+      setAssistOpen(false);
+      void queryClient.invalidateQueries({ queryKey: ["config"] });
+      toast("success", t("已解压并归档到 {dir}，已自动配置 llama-server", { dir: result.dest_dir }));
+      await onRefresh();
+    } catch (err) {
+      setAssistError(t("解压失败：{errText}", { errText: errText(err) }));
+    } finally {
+      setAssistBusy(null);
+    }
+  };
+
+  // Detection for "archives already downloaded but not extracted yet": whenever detection
+  // still cannot find llama-server and a recorded bundle exists on disk, offer assisted extraction.
+  useEffect(() => {
+    if (server.ok || !pending || pending.dismissed || assistOpen) return;
+    const key = `${pending.downloadedAt}:${status.checked_at}`;
+    if (assistCheckedRef.current === key) return;
+    assistCheckedRef.current = key;
+    void checkAssist(pending);
+  }, [pending, server.ok, status.checked_at, assistOpen]);
 
   const recheck = async (silent = false) => {
     setBusy("detect");
@@ -212,6 +346,7 @@ export function OnboardingModal({
   };
 
   return (
+    <>
     <Modal
       open
       onClose={anyBusy ? () => undefined : onClose}
@@ -267,7 +402,73 @@ export function OnboardingModal({
           statusText={server.ok ? (server.auto_configured ? t("已自动找到") : t("已配置")) : t("未检测到")}
         >
           {server.ok ? (
-            <ServerOkLine server={server} versionNote={versionNote} />
+            <>
+              <ServerOkLine server={server} versionNote={versionNote} />
+              {server.backend && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                    {t("后端：{backend}", {
+                      backend:
+                        backendShortLabel(server.backend) +
+                        (server.cuda_dlls_missing ? ` · ${t("缺少 DLLs")}` : ""),
+                    })}
+                  </span>
+                </div>
+              )}
+              {server.backend === "cpu" && hardware.has_dedicated_gpu && bundle && !bundle.legacy && (
+                <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-[12px] leading-5 text-amber-800">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div>
+                        {t("当前 llama-server 是 CPU 版，无法使用独立显卡加速。建议下载 GPU 版（{label}）并替换路径。", {
+                          label: bundle.label,
+                        })}
+                      </div>
+                      {bundle.hasDlls && (
+                        <div className="mt-1 text-[11.5px] leading-5 text-amber-700">
+                          {t("会同时下载主包与 DLLs 运行库包，请把两个包解压到同一目录，并让 DLLs 与 llama-server.exe 放在一起。")}
+                        </div>
+                      )}
+                      <div className="mt-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={busy === "download" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                          disabled={anyBusy}
+                          onClick={() => void downloadServer()}
+                        >
+                          {t("下载 GPU 版（{label}）", { label: bundle.label })}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {server.backend === "cuda" && server.cuda_dlls_missing && bundle && !bundle.legacy && (
+                <div className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-[12px] leading-5 text-amber-800">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <div>
+                        {t("检测到 CUDA 版 llama-server，但缺少 CUDA 运行库 DLLs（cudart / cublas）。请把 DLLs 压缩包解压到 llama-server.exe 所在目录。")}
+                      </div>
+                      <div className="mt-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          icon={busy === "download" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                          disabled={anyBusy}
+                          onClick={() => void downloadServer()}
+                        >
+                          {t("下载 DLLs 包（{label}）", { label: bundle.label })}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             <>
               <p className="text-[12.5px] leading-5 text-slate-600">
@@ -276,23 +477,12 @@ export function OnboardingModal({
                 <Button
                   variant="primary"
                   size="sm"
-                  icon={<Download className="h-3.5 w-3.5" />}
-                  data-tooltip={t("点击后由默认浏览器直接下载适用于当前系统的 llama-server 压缩包")}
-                  onClick={() => {
-                    if (llamaDl) {
-                      void openLink(
-                        llamaDl.url,
-                        t("已在浏览器开始下载 llama-server：{file}", { file: llamaDl.fileName }),
-                      );
-                    } else {
-                      void openLink(
-                        status.llama_cpp_releases_url,
-                        t("已在浏览器打开 llama.cpp 发布页：下载 Windows x64 压缩包并解压即可"),
-                      );
-                    }
-                  }}
+                  icon={busy === "download" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                  disabled={anyBusy}
+                  data-tooltip={t("点击后直接下载适配当前系统与显卡的 llama-server 压缩包到系统下载目录")}
+                  onClick={() => void downloadServer()}
                 >
-                  {t("下载 llama-server")}</Button>
+                  {bundle && bundle.label ? t("下载 llama-server（{label}）", { label: bundle.label }) : t("下载 llama-server")}</Button>
                 <Button
                   variant="secondary"
                   size="sm"
@@ -312,8 +502,17 @@ export function OnboardingModal({
                 >
                   {t("选择 llama-server.exe…")}</Button>
               </div>
-              <p className="mt-2.5 text-[11.5px] leading-5 text-slate-500">
-                {t("步骤：点击「下载 llama-server」自动下载适配当前系统的压缩包 → 解压到任意目录（如")}{" "}<span className="font-mono text-[11px]">D:\llama.cpp</span>{t("）→ 点「自动查找」，或直接选择解压出的 llama-server.exe。")}</p>
+              {bundle?.hasDlls ? (
+                <p className="mt-2.5 text-[11.5px] leading-5 text-slate-500">
+                  {t("将同时下载两个压缩包：{main} 与 {dlls}。请把两个包都解压到同一目录（如 D:\\llama.cpp），确保 DLLs 运行库与 llama-server.exe 放在一起，然后点「自动查找」。下载完成后如尚未解压，会提示协助解压归档。", {
+                    main: bundle.files[0]?.fileName ?? "",
+                    dlls: bundle.files.find((f) => f.role === "dlls")?.fileName ?? "",
+                  })}
+                </p>
+              ) : (
+                <p className="mt-2.5 text-[11.5px] leading-5 text-slate-500">
+                  {t("步骤：点击「下载 llama-server」直接下载适配当前系统与显卡的压缩包到系统下载目录 → 解压到任意目录（如")}{" "}<span className="font-mono text-[11px]">D:\llama.cpp</span>{t("）→ 点「自动查找」，或直接选择解压出的 llama-server.exe。")}</p>
+              )}
               {serverChoices.length > 0 && (
                 <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/60 p-1.5">
                   <div className="px-2 pb-1 pt-1 text-[11px] font-medium text-slate-500">
@@ -445,9 +644,57 @@ export function OnboardingModal({
         )}
 
         <div className="text-[11px] leading-4 text-slate-400">
-          {t("检测时间 {slice}· 设置与模型仅保存在本机，应用后台不联网；下载按钮仅在点击时打开默认浏览器。", { slice: status.checked_at.slice(11, 19) })}</div>
+          {t("检测时间 {slice}· 设置与模型仅保存在本机，应用后台不联网；下载仅在你点击按钮后发起。", { slice: status.checked_at.slice(11, 19) })}</div>
       </div>
     </Modal>
+    {assistOpen && pending && (
+      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[2px]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t("协助解压 llama-server")}
+          className="animate-modal-in w-full max-w-md rounded-2xl bg-white p-5 shadow-2xl shadow-slate-900/20 ring-1 ring-slate-900/5"
+        >
+          <div className="flex items-start gap-3">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
+              <FolderOpen className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="text-[14px] font-semibold text-slate-900">{t("协助解压 llama-server")}</h3>
+              <p className="mt-1.5 text-[12.5px] leading-5 text-slate-600">
+                {t("检测到您已经下载了 llama-server 压缩包（{files}），但还没有解压归档，因此尚未检测到运行环境。是否由我帮您把压缩包解压并放到同一目录？", {
+                  files: pending.fileNames.join("、"),
+                })}
+              </p>
+              {bundle?.hasDlls && (
+                <p className="mt-1 text-[11.5px] leading-5 text-slate-500">
+                  {t("两个压缩包会解压到同一目录，DLLs 运行库与 llama-server.exe 放在一起。")}
+                </p>
+              )}
+              {assistError && (
+                <p className="mt-2 break-words rounded-lg bg-rose-50 px-2.5 py-1.5 text-[12px] leading-5 text-rose-600">
+                  {assistError}
+                </p>
+              )}
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <Button variant="ghost" size="sm" disabled={assistBusy !== null} onClick={dismissAssist}>
+                  {t("暂不")}</Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  icon={assistBusy === "extract" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FolderOpen className="h-3.5 w-3.5" />}
+                  loading={assistBusy === "extract"}
+                  disabled={assistBusy !== null}
+                  onClick={() => void assistExtract()}
+                >
+                  {t("帮我解压并归档")}</Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 }
 

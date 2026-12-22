@@ -29,7 +29,7 @@ LlamaValet is a Windows desktop tool for managing local LLMs and routing inferen
 
 ## Features
 
-- **Onboarding**: on first launch it silently detects `llama-server.exe` and local GGUF models, recommends a model and download link for your VRAM / RAM (China mirrors for the Chinese UI, Hugging Face for the English UI), and explains the bottleneck with upgrade advice when hardware falls short.
+- **Onboarding**: on first launch it silently detects `llama-server.exe` and local GGUF models, recommends a model and download link for your VRAM / RAM (China mirrors for the Chinese UI, Hugging Face for the English UI), and explains the bottleneck with upgrade advice when hardware falls short. The `llama-server` download is matched to your GPU (**CUDA 13 / CUDA 12 / Vulkan / CPU**; CUDA downloads fetch both the main archive and the runtime DLLs archive), and archives that were downloaded but not extracted can be extracted for you in one click.
 - **Model management**: scans `.gguf` files by directory, merges shards automatically, detects quantization, architecture and MoE; supports batch scans and editing model parameters.
 - **Local inference**: start / stop `llama-server` in one click, watch live logs and loading progress, and get a copyable troubleshooting report when a start fails.
 - **Smart routing proxy**: one local port exposing an OpenAI-compatible API. The `model` field in a request can target any registered model, and the active instance switches automatically; supports streaming (SSE) and switch queueing policies.
@@ -62,7 +62,7 @@ Application data lives in `%APPDATA%\llama-valet\`, regardless of how you instal
 
 ## Quick start
 
-1. **Get the inference engine**: the onboarding window opens on first launch. Click "Download llama-server" to open the download link matching your OS and UI language; after extracting, click "Auto-find" or pick the extracted `llama-server.exe` manually.
+1. **Get the inference engine**: the onboarding window opens on first launch. Click "Download llama-server" to download the build matching your OS, UI language and GPU directly into your Downloads folder (CUDA builds fetch two archives: the main archive and the DLLs archive); extract them into the same folder and click "Auto-find". If the archives are downloaded but not yet extracted, onboarding offers assisted extraction.
 2. **Get a model**: pick the GGUF model recommended for your hardware and click "Download recommended GGUF"; when the download finishes click "Choose GGUF file…", or drop the file into any folder and click "Choose model folder…" to scan and register it.
 3. **Start using it**: go back to the Dashboard and start the model. Once the proxy is ready, copy the "Agent setup prompt" and send it to Cline / Cursor / Continue — the wiring details are all inside the prompt.
 

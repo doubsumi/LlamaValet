@@ -437,6 +437,156 @@ pub async fn test_llama_server(path: String) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------
+// llama-server download variants / installed backend / archive helpers
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LlamaBundleFile {
+    pub file_name: String,
+    pub path: String,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LlamaBundleDownload {
+    pub variant: String,
+    pub dir: String,
+    pub files: Vec<LlamaBundleFile>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LlamaExtractResult {
+    pub dest_dir: String,
+    pub llama_server_path: String,
+    pub version_first_line: String,
+    pub backend: Option<crate::llama_env::LlamaBackendInfo>,
+}
+
+/// Recommended llama.cpp download variant for this machine (cached GPU probes).
+#[tauri::command]
+pub fn get_llama_variant_plan() -> crate::llama_env::LlamaVariantPlan {
+    crate::llama_env::variant_plan()
+}
+
+/// Backend (`cuda` | `vulkan` | `cpu`) of a configured llama-server, from sibling DLLs.
+#[tauri::command]
+pub fn get_llama_server_backend(
+    state: State<'_, SharedState>,
+    path: Option<String>,
+) -> Option<crate::llama_env::LlamaBackendInfo> {
+    let configured = state.config().llama_server_path.clone();
+    let candidate = path.filter(|p| !p.trim().is_empty()).unwrap_or(configured);
+    let trimmed = candidate.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    crate::llama_env::detect_backend(Path::new(trimmed))
+}
+
+/// Explicit user action: download the llama-server bundle for the chosen variant directly into
+/// the user's Downloads folder. CUDA variants fetch both the main archive and the CUDA runtime
+/// DLLs archive. No network happens unless this command is invoked.
+#[tauri::command]
+pub async fn download_llama_bundle(
+    state: State<'_, SharedState>,
+    variant: String,
+    lang: String,
+) -> Result<LlamaBundleDownload, String> {
+    let files: Vec<(String, String)> = {
+        let library = state.recommendation_config();
+        let windows = &library.config.llama_server.downloads.windows;
+        let variants = windows.variants.as_ref().ok_or_else(|| {
+            "当前推荐配置缺少 llama-server 分后端下载信息，请先更新推荐配置".to_string()
+        })?;
+        let variant_cfg = variants
+            .get(&variant)
+            .ok_or_else(|| format!("未知的 llama-server 下载变体：{variant}"))?;
+        let en = lang.eq_ignore_ascii_case("en");
+        let pick = |file: &crate::recommend::LlamaVariantFile| {
+            let url = if en { file.download_url_en.clone() } else { file.download_url_zh.clone() };
+            (url, file.file_name_hint.clone())
+        };
+        let mut files = vec![pick(&variant_cfg.main)];
+        if let Some(dlls) = &variant_cfg.dlls {
+            files.push(pick(dlls));
+        }
+        files
+    };
+    let dir = crate::llama_env::downloads_dir()?;
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|err| format!("无法创建下载目录 {}：{err}", dir.display()))?;
+    let mut downloaded = Vec::new();
+    for (url, name) in files {
+        let safe = crate::llama_env::safe_archive_name(&name)?;
+        let path = dir.join(&safe);
+        let bytes = crate::llama_env::download_file(&url, &path, &safe).await?;
+        downloaded.push(LlamaBundleFile {
+            file_name: safe,
+            path: path.to_string_lossy().to_string(),
+            bytes,
+        });
+    }
+    Ok(LlamaBundleDownload { variant, dir: dir.to_string_lossy().to_string(), files: downloaded })
+}
+
+/// Check which of the recorded archive names already exist in the Downloads folder.
+#[tauri::command]
+pub fn check_llama_downloads(
+    file_names: Vec<String>,
+) -> Result<crate::llama_env::LlamaArchiveCheck, String> {
+    let dir = crate::llama_env::downloads_dir()?;
+    Ok(crate::llama_env::check_archives_in(&dir, &file_names))
+}
+
+/// Explicit user action: extract the downloaded archive(s) together into `dest_dir`, validate
+/// the extracted llama-server, persist its path to the config and return the new backend.
+#[tauri::command]
+pub async fn extract_llama_archives(
+    state: State<'_, SharedState>,
+    file_names: Vec<String>,
+    dest_dir: String,
+) -> Result<LlamaExtractResult, String> {
+    let state = state.inner().clone();
+    let trimmed = dest_dir.trim();
+    if trimmed.is_empty() {
+        return Err("请选择解压目标目录".to_string());
+    }
+    let dest = PathBuf::from(trimmed);
+    let archives_dir = crate::llama_env::downloads_dir()?;
+    let names = file_names;
+    let dest_clone = dest.clone();
+    let exe = tokio::task::spawn_blocking(move || {
+        crate::llama_env::extract_archives_in(&archives_dir, &names, &dest_clone)?;
+        Ok::<Option<PathBuf>, String>(crate::llama_env::find_llama_server_in(&dest_clone))
+    })
+    .await
+    .map_err(|err| format!("解压任务失败：{err}"))??;
+    let exe = exe.ok_or_else(|| {
+        "压缩包已解压，但目录中没有找到 llama-server.exe（请确认下载的是 llama.cpp 官方发行包）"
+            .to_string()
+    })?;
+    let version = finder::run_version(&exe)
+        .await
+        .map_err(|err| format!("找到 llama-server.exe 但无法通过校验：{err}"))?;
+    let exe_text = exe.to_string_lossy().to_string();
+    let cleaned = clean_path_string(&exe_text);
+    let mut cfg = state.config().clone();
+    cfg.llama_server_path = cleaned.clone();
+    state
+        .persist_config(&cfg)
+        .map_err(|err| format!("保存 llama-server 路径失败：{err}"))?;
+    *state.write_config() = cfg;
+    let backend = crate::llama_env::detect_backend(&exe);
+    Ok(LlamaExtractResult {
+        dest_dir: clean_path_string(&dest.to_string_lossy()),
+        llama_server_path: cleaned,
+        version_first_line: version.lines().next().unwrap_or("").to_string(),
+        backend,
+    })
+}
+
+// ---------------------------------------------------------------------------
 // Stats
 // ---------------------------------------------------------------------------
 

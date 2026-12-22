@@ -210,6 +210,10 @@ export interface ServerCheck {
   ok: boolean;
   auto_configured: boolean;
   found_paths: string[];
+  /** Installed backend derived from sibling DLLs: `cuda` | `vulkan` | `cpu`. */
+  backend?: string | null;
+  /** CUDA build found but the CUDA runtime DLLs (cudart/cublas) are missing next to the exe. */
+  cuda_dlls_missing?: boolean;
 }
 
 export interface ModelCheck {
@@ -227,6 +231,8 @@ export interface OnboardingHardwareInfo {
   gpu_name: string | null;
   has_dedicated_gpu: boolean;
   cpu_tier: string;
+  /** Driver CUDA version reported by nvidia-smi (e.g. `13.5`); null without an NVIDIA GPU. */
+  cuda_version?: string | null;
 }
 
 export interface CatalogModel {
@@ -275,10 +281,27 @@ export interface ModelRecommendation {
   bottleneck: RecommendationBottleneck | null;
 }
 
+export interface LlamaVariantFile {
+  download_url_zh: string;
+  download_url_en: string;
+  file_name_hint: string;
+}
+
+export interface LlamaVariant {
+  /** Display label, e.g. `CUDA 13.5`, `Vulkan`, `CPU`. */
+  label: string;
+  /** Main llama.cpp archive containing `llama-server.exe`. */
+  main: LlamaVariantFile;
+  /** Optional CUDA runtime DLLs archive (extract next to `llama-server.exe`). */
+  dlls?: LlamaVariantFile | null;
+}
+
 export interface LlamaDownload {
   download_url_zh: string;
   download_url_en: string;
   file_name_hint: string;
+  /** Per-backend variants (Windows only); keys: cpu | vulkan | cuda12 | cuda13. */
+  variants?: Record<string, LlamaVariant> | null;
 }
 
 export interface LlamaDownloads {
@@ -314,7 +337,52 @@ export interface OnboardingStatus {
   recommendation_config: RecommendationConfigInfo;
   llama_downloads: LlamaReleases;
   llama_cpp_releases_url: string;
+  /** Recommended llama.cpp download variant for this machine: cuda13 | cuda12 | vulkan | cpu. */
+  llama_variant: string;
   checked_at: string;
+}
+
+export interface LlamaVariantPlan {
+  variant: string;
+  has_nvidia: boolean;
+  cuda_version: string | null;
+  other_gpu_name: string | null;
+}
+
+export interface LlamaBackendInfo {
+  backend: string;
+  cuda_dlls_missing: boolean;
+}
+
+export interface LlamaBundleFile {
+  file_name: string;
+  path: string;
+  bytes: number;
+}
+
+export interface LlamaBundleDownload {
+  variant: string;
+  dir: string;
+  files: LlamaBundleFile[];
+}
+
+export interface LlamaArchiveStatus {
+  file_name: string;
+  path: string;
+  exists: boolean;
+  bytes: number;
+}
+
+export interface LlamaArchiveCheck {
+  dir: string;
+  archives: LlamaArchiveStatus[];
+}
+
+export interface LlamaExtractResult {
+  dest_dir: string;
+  llama_server_path: string;
+  version_first_line: string;
+  backend: LlamaBackendInfo | null;
 }
 
 export interface DeleteLogsResult {
@@ -367,6 +435,20 @@ export const api = {
 
   findLlamaServer: () => invoke<string[]>("find_llama_server"),
   testLlamaServer: (path: string) => invoke<string>("test_llama_server", { path }),
+  /** Recommended llama.cpp download variant for this machine (from GPU / driver probes). */
+  getLlamaVariantPlan: () => invoke<LlamaVariantPlan>("get_llama_variant_plan"),
+  /** Installed backend of the configured (or given) llama-server, from sibling DLLs. */
+  getLlamaServerBackend: (path?: string | null) =>
+    invoke<LlamaBackendInfo | null>("get_llama_server_backend", { path: path ?? null }),
+  /** Explicit user action: download the llama-server bundle (main + CUDA DLLs) to Downloads. */
+  downloadLlamaBundle: (variant: string, lang: string) =>
+    invoke<LlamaBundleDownload>("download_llama_bundle", { variant, lang }),
+  /** Check whether the recorded archives exist in the Downloads folder. */
+  checkLlamaDownloads: (fileNames: string[]) =>
+    invoke<LlamaArchiveCheck>("check_llama_downloads", { fileNames }),
+  /** Explicit user action: extract downloaded archives together into `destDir` and configure. */
+  extractLlamaArchives: (fileNames: string[], destDir: string) =>
+    invoke<LlamaExtractResult>("extract_llama_archives", { fileNames, destDir }),
 
   /** Start a model; structured startup failures are returned as `{ ok: false, error }` instead of thrown. */
   startModel: async (modelId: string, params: StartParams): Promise<StartResult> => {

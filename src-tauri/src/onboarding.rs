@@ -33,6 +33,12 @@ pub struct ServerCheck {
     pub auto_configured: bool,
     /// Verified llama-server candidates found by the auto-finder (empty when already configured).
     pub found_paths: Vec<String>,
+    /// Installed backend detected from the sibling DLLs (`cuda` | `vulkan` | `cpu`).
+    #[serde(default)]
+    pub backend: Option<String>,
+    /// A CUDA build was detected but the CUDA runtime DLLs (cudart/cublas) are missing.
+    #[serde(default)]
+    pub cuda_dlls_missing: bool,
 }
 
 /// GGUF model check result.
@@ -58,6 +64,9 @@ pub struct HardwareInfo {
     pub gpu_name: Option<String>,
     pub has_dedicated_gpu: bool,
     pub cpu_tier: String,
+    /// Driver CUDA version reported by nvidia-smi (e.g. `13.5`); `None` without an NVIDIA GPU.
+    #[serde(default)]
+    pub cuda_version: Option<String>,
 }
 
 /// Full onboarding snapshot persisted in `AppState` and consumed by the frontend.
@@ -78,6 +87,10 @@ pub struct OnboardingStatus {
     pub llama_downloads: LlamaReleases,
     /// Release page fallback (from the mapping table).
     pub llama_cpp_releases_url: String,
+    /// Recommended llama.cpp Windows download variant for this machine
+    /// (`cuda13` | `cuda12` | `vulkan` | `cpu`).
+    #[serde(default)]
+    pub llama_variant: String,
     pub checked_at: String,
 }
 
@@ -255,6 +268,16 @@ pub async fn detect(state: &Arc<AppState>) -> OnboardingStatus {
 }
 
 async fn detect_inner(state: &Arc<AppState>) -> OnboardingStatus {
+    // Recommended llama.cpp download variant for this machine (CUDA 13 / CUDA 12 / Vulkan / CPU).
+    let plan = tokio::task::spawn_blocking(crate::llama_env::variant_plan)
+        .await
+        .unwrap_or_else(|_| crate::llama_env::LlamaVariantPlan {
+            variant: "cpu".to_string(),
+            has_nvidia: false,
+            cuda_version: None,
+            other_gpu_name: None,
+        });
+
     // ---- 1. llama-server -------------------------------------------------
     let config_snapshot = state.config().clone();
     let mut configured_path = config_snapshot.llama_server_path.trim().to_string();
@@ -288,6 +311,13 @@ async fn detect_inner(state: &Arc<AppState>) -> OnboardingStatus {
             }
         }
     }
+
+    // Backend of the configured llama-server (from sibling DLLs; no process is spawned).
+    let backend_info = if server_ok {
+        crate::llama_env::detect_backend(Path::new(&configured_path))
+    } else {
+        None
+    };
 
     // ---- 2. GGUF models --------------------------------------------------
     let mut registered = state.models().len();
@@ -361,6 +391,7 @@ async fn detect_inner(state: &Arc<AppState>) -> OnboardingStatus {
         gpu_name: hw.gpu_name.clone(),
         has_dedicated_gpu: hw_info.has_dedicated_gpu,
         cpu_tier: hw_info.cpu_tier.clone(),
+        cuda_version: plan.cuda_version.clone(),
     };
 
     let library = state.recommendation_config();
@@ -379,6 +410,8 @@ async fn detect_inner(state: &Arc<AppState>) -> OnboardingStatus {
             ok: server_ok,
             auto_configured,
             found_paths,
+            backend: backend_info.as_ref().map(|info| info.backend.clone()),
+            cuda_dlls_missing: backend_info.as_ref().is_some_and(|info| info.cuda_dlls_missing),
         },
         models: ModelCheck {
             registered,
@@ -392,6 +425,7 @@ async fn detect_inner(state: &Arc<AppState>) -> OnboardingStatus {
         recommendation_config,
         llama_cpp_releases_url: llama_downloads.releases_page.clone(),
         llama_downloads,
+        llama_variant: plan.variant.clone(),
         checked_at: now_rfc3339_local(),
     }
 }

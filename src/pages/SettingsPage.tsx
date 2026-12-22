@@ -38,7 +38,15 @@ import { useToast } from "../components/toast";
 import { Badge, Button, Card, Field, Modal, Switch, cx, inputClass } from "../components/ui";
 import { api, errText, type Config, type OnboardingStatus } from "../lib/api";
 import { formatBytes } from "../lib/format";
-import { approxSizeBytes, detectPlatformOs, downloadUrlFor, findCatalogModel, llamaDownloadFor } from "../lib/recommendation";
+import {
+  approxSizeBytes,
+  backendShortLabel,
+  detectPlatformOs,
+  downloadUrlFor,
+  findCatalogModel,
+  llamaBundleFor,
+} from "../lib/recommendation";
+import { savePendingLlamaDownload, type PendingLlamaDownload } from "../lib/llamaDownload";
 import { normalizeDirInput } from "../lib/pathInput";
 import { usePageLive } from "../lib/usePageLive";
 import { t, useI18n } from "../lib/i18n";
@@ -99,6 +107,17 @@ export function SettingsPage({
     refetchInterval: live ? 2000 : false,
   });
   const modelsQuery = useQuery({ queryKey: ["models"], queryFn: api.listModels, enabled: isActive });
+  const variantPlanQuery = useQuery({
+    queryKey: ["llamaVariantPlan"],
+    queryFn: api.getLlamaVariantPlan,
+    enabled: isActive,
+  });
+  const savedServerPath = configQuery.data?.llama_server_path ?? "";
+  const backendQuery = useQuery({
+    queryKey: ["llamaBackend", savedServerPath],
+    queryFn: () => api.getLlamaServerBackend(savedServerPath),
+    enabled: isActive && Boolean(savedServerPath.trim()),
+  });
   const lan = useLanAccess(isActive);
 
   const [draft, setDraft] = useState<Config | null>(null);
@@ -114,6 +133,7 @@ export function SettingsPage({
   const [updatingRecommendation, setUpdatingRecommendation] = useState<
     "auto" | "github" | "gitee" | null
   >(null);
+  const [downloadingServer, setDownloadingServer] = useState(false);
 
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -156,10 +176,72 @@ export function SettingsPage({
             ? "Gitee"
             : recConfigInfo.source;
   const llamaReleases = recConfigInfo?.llama_downloads ?? onboarding?.llama_downloads ?? null;
-  const llamaDl = llamaDownloadFor(llamaReleases, detectPlatformOs(), lang);
+  const llamaVariantPlan = variantPlanQuery.data ?? null;
+  const llamaBundle = llamaBundleFor(
+    llamaReleases,
+    detectPlatformOs(),
+    lang,
+    llamaVariantPlan?.variant ?? onboarding?.llama_variant ?? null,
+  );
 
   const update = (patch: Partial<Config>) => {
     setDraft((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
+  const downloadServer = async () => {
+    const fallbackUrl = llamaReleases?.releases_page ?? onboarding?.llama_cpp_releases_url;
+    if (!llamaBundle) {
+      if (fallbackUrl) {
+        void openGuideLink(
+          fallbackUrl,
+          t("已在浏览器打开 llama.cpp 发布页：下载 Windows x64 压缩包并解压即可"),
+        );
+      }
+      return;
+    }
+    if (llamaBundle.legacy) {
+      const first = llamaBundle.files[0];
+      void openGuideLink(
+        first.url,
+        t("已在浏览器开始下载 llama-server：{file}", { file: first.fileName }),
+      );
+      return;
+    }
+    setDownloadingServer(true);
+    try {
+      const res = await api.downloadLlamaBundle(llamaBundle.variant, lang);
+      const record: PendingLlamaDownload = {
+        variant: llamaBundle.variant,
+        label: llamaBundle.label,
+        fileNames: res.files.map((f) => f.file_name),
+        downloadedAt: Date.now(),
+      };
+      savePendingLlamaDownload(record);
+      const suffix = savedServerPath.trim()
+        ? t("解压后请点击「自动查找」或「浏览…」选择新的 llama-server.exe 并保存设置。")
+        : "";
+      if (llamaBundle.hasDlls) {
+        toast(
+          "success",
+          t("已下载 llama-server（{label}）的两个压缩包到下载目录：{files}。请把两个包解压到同一目录（DLLs 运行库与 llama-server.exe 放在一起）。", {
+            label: llamaBundle.label,
+            files: record.fileNames.join("、"),
+          }) + suffix,
+        );
+      } else {
+        toast(
+          "success",
+          t("已下载 llama-server（{label}）到下载目录：{file}", {
+            label: llamaBundle.label,
+            file: record.fileNames[0] ?? "",
+          }) + suffix,
+        );
+      }
+    } catch (err) {
+      toast("error", t("下载 llama-server 失败：{errText}", { errText: errText(err) }));
+    } finally {
+      setDownloadingServer(false);
+    }
   };
 
   const runTest = async (path: string) => {
@@ -427,9 +509,17 @@ export function SettingsPage({
                     {t("还没有 llama-server？按 3 步完成配置")}</div>
                   <ol className="mt-1.5 space-y-1 text-[11.5px] leading-5 text-slate-600">
                     <li>
-                      {t("① 点击「下载 llama-server」自动下载适配当前系统的压缩包（已按操作系统与界面语言选择直链）")}</li>
+                      {t("① 点击「下载 llama-server」直接下载适配当前系统、界面语言与显卡的压缩包到系统下载目录（{variant}）", {
+                        variant: llamaBundle?.label || "CPU",
+                      })}</li>
                     <li>
-                      {t("② 解压到任意目录（如")}{" "}<span className="font-mono text-[11px]">D:\llama.cpp</span>{t("），确认里面有")}{" "}<span className="font-mono text-[11px]">llama-server.exe</span>
+                      {llamaBundle?.hasDlls ? (
+                        t("② 把主包与 DLLs 运行库包都解压到同一目录（如 D:\\llama.cpp），确认里面有 llama-server.exe 且 DLLs 与它在同一级")
+                      ) : (
+                        <>
+                          {t("② 解压到任意目录（如")}{" "}<span className="font-mono text-[11px]">D:\llama.cpp</span>{t("），确认里面有")}{" "}<span className="font-mono text-[11px]">llama-server.exe</span>
+                        </>
+                      )}
                     </li>
                     <li>{t("③ 回到这里点击「自动查找」或「浏览…」选择该文件，点「测试」确认版本正常后保存设置")}</li>
                   </ol>
@@ -437,26 +527,14 @@ export function SettingsPage({
                     <Button
                       variant="primary"
                       size="sm"
-                      icon={<Download className="h-3.5 w-3.5" />}
-                      data-tooltip={t("点击后由默认浏览器直接下载适用于当前系统的 llama-server 压缩包")}
-                      onClick={() => {
-                        if (llamaDl) {
-                          void openGuideLink(
-                            llamaDl.url,
-                            t("已在浏览器开始下载 llama-server：{file}", { file: llamaDl.fileName }),
-                          );
-                        } else {
-                          const fallbackUrl = llamaReleases?.releases_page ?? onboarding?.llama_cpp_releases_url;
-                          if (fallbackUrl) {
-                            void openGuideLink(
-                              fallbackUrl,
-                              t("已在浏览器打开 llama.cpp 发布页：下载 Windows x64 压缩包并解压即可"),
-                            );
-                          }
-                        }
-                      }}
+                      icon={downloadingServer ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Download className="h-3.5 w-3.5" />}
+                      loading={downloadingServer}
+                      data-tooltip={t("点击后直接下载适配当前系统与显卡的 llama-server 压缩包到系统下载目录")}
+                      onClick={() => void downloadServer()}
                     >
-                      {t("下载 llama-server")}</Button>
+                      {llamaBundle && llamaBundle.label
+                        ? t("下载 llama-server（{label}）", { label: llamaBundle.label })
+                        : t("下载 llama-server")}</Button>
                     <Button
                       variant="secondary"
                       size="sm"
@@ -468,6 +546,70 @@ export function SettingsPage({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {savedServerPath.trim() && backendQuery.data && (
+            <div className="mb-4 rounded-xl border border-slate-200 bg-slate-50/60 px-4 py-3 text-[12px] leading-5 text-slate-600">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-slate-700">{t("当前后端")}</span>
+                <span className="rounded-md bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 ring-1 ring-inset ring-slate-200">
+                  {backendShortLabel(backendQuery.data.backend)}
+                  {backendQuery.data.cuda_dlls_missing ? ` · ${t("缺少 DLLs")}` : ""}
+                </span>
+                {llamaVariantPlan?.cuda_version && (
+                  <span className="text-[11px] text-slate-400">CUDA {llamaVariantPlan.cuda_version}</span>
+                )}
+              </div>
+              {backendQuery.data.backend === "cpu" && llamaVariantPlan?.has_nvidia && llamaBundle && !llamaBundle.legacy && (
+                <div className="mt-2 flex items-start gap-2 text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div>
+                      {t("当前 llama-server 是 CPU 版，无法使用独立显卡加速。建议下载 GPU 版（{label}）并替换路径。", {
+                        label: llamaBundle.label,
+                      })}
+                    </div>
+                    {llamaBundle.hasDlls && (
+                      <div className="mt-0.5 text-[11.5px] text-amber-700">
+                        {t("会同时下载主包与 DLLs 运行库包，请把两个包解压到同一目录，并让 DLLs 与 llama-server.exe 放在一起。")}
+                      </div>
+                    )}
+                    <div className="mt-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Download className="h-3.5 w-3.5" />}
+                        loading={downloadingServer}
+                        onClick={() => void downloadServer()}
+                      >
+                        {t("下载 GPU 版（{label}）", { label: llamaBundle.label })}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
+              {backendQuery.data.backend === "cuda" && backendQuery.data.cuda_dlls_missing && llamaBundle && !llamaBundle.legacy && (
+                <div className="mt-2 flex items-start gap-2 text-amber-800">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div>
+                      {t("检测到 CUDA 版 llama-server，但缺少 CUDA 运行库 DLLs（cudart / cublas）。请把 DLLs 压缩包解压到 llama-server.exe 所在目录。")}
+                    </div>
+                    <div className="mt-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<Download className="h-3.5 w-3.5" />}
+                        loading={downloadingServer}
+                        onClick={() => void downloadServer()}
+                      >
+                        {t("下载 DLLs 包（{label}）", { label: llamaBundle.label })}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
